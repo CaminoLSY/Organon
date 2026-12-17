@@ -1,0 +1,33 @@
+[package]
+name = "organon-tools"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Pure-Rust execution core for Organon: exact-rational statistics, two-by-two bounds, streaming CSV audits, mechanical skill audits, and an MCP stdio server with SHA-256 receipts."
+repository = "https://github.com/CaminoLSY/Organon-Agents"
+
+[lib]
+name = "organon_core"
+path = "src/lib.rs"
+
+[[bin]]
+name = "organon"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+csv = "1.4"
+num-bigint = "0.4"
+num-integer = "0.1"
+num-rational = "0.4"
+num-traits = "0.2"
+serde_json = "1.0"
+sha2 = "0.10"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

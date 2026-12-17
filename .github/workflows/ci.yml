@@ -1,0 +1,66 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install tooling and package
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "ruff==0.16.4" "pytest==9.1.1"
+          python -m pip install -e .
+      - name: Lint
+        run: ruff check .
+      - name: Test
+        run: pytest -q
+
+  rust:
+    name: rust (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      ORGANON_BIN: ${{ github.workspace }}/rust/target/release/organon
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
+        with:
+          python-version: "3.12"
+          cache: pip
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1  # stable
+        with:
+          components: clippy, rustfmt
+      - name: Format check
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: cargo fmt --manifest-path rust/Cargo.toml --check
+      - name: Clippy
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: cargo clippy --manifest-path rust/Cargo.toml --all-targets --locked -- -D warnings
+      - name: Cargo tests
+        shell: bash
+        run: cargo test --manifest-path rust/Cargo.toml --locked
+      - name: Build release binary
+        shell: bash
+        run: cargo build --release --manifest-path rust/Cargo.toml --locked
+      - name: Install MCP test client
+        shell: bash
+        run: python -m pip install "pytest==9.1.1" "mcp>=1.0"
+      - name: MCP integration tests
+        shell: bash
+        run: python -m pytest -q tests/test_rust_mcp.py

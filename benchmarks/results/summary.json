@@ -1,0 +1,54 @@
+{
+  "workload": {
+    "left_rows": 500000,
+    "right_rows": 55000,
+    "join_columns": "id",
+    "missing_marker": "NA"
+  },
+  "repetitions": 7,
+  "python_reference": {
+    "median_s": 1.737267,
+    "iqr_s": 0.02277,
+    "min_s": 1.684455,
+    "max_s": 1.765188
+  },
+  "rust_cli_subprocess": {
+    "median_s": 0.422979,
+    "iqr_s": 0.030288,
+    "min_s": 0.402989,
+    "max_s": 0.463117
+  },
+  "median_speedup": 4.11,
+  "exact_result_match_all": true,
+  "receipts_identical": true,
+  "input_sha256": "d4660d3204ca0027656d3b027581996358adabf400ac8a22b423082bd88e3c0e",
+  "result_sha256": "e40075639893d89c9c45f2380fb81496fe11e121d5ea48ffbdecb0f48c3bf0c3",
+  "python_result_sha256": "e40075639893d89c9c45f2380fb81496fe11e121d5ea48ffbdecb0f48c3bf0c3",
+  "python_receipt_matches_rust": true,
+  "receipt_verification": {
+    "trials_checked": 7,
+    "distinct_input_sha256": 1,
+    "distinct_result_sha256": 1,
+    "distinct_python_result_sha256": 1,
+    "result_digest_short": "e40075639893",
+    "what_is_hashed": "Rust receipt input_sha256 = SHA-256(canonical({'tool','input'})) over file SHA-256 digests, sizes and normalized parameters; result_sha256 = SHA-256(canonical({'tool','engine','version','result'})) with sorted object keys, compact separators and UTF-8 JSON. python_result_sha256 applies the same result_sha256 formula to the Python reference result and must equal result_sha256 on every trial."
+  },
+  "inner_join_rows": 110587,
+  "timing_note": "Python timed in-process (interpreter already running); Rust timed as full subprocess wall time including process startup. Both engines compute identical full result dictionaries; input_sha256 and result_sha256 are identical across all recorded trials, and the Python canonical JSON recomputation of result_sha256 matches the Rust receipt.",
+  "binary_sha256": "de100691291b16086e5a3ba2002242ac3fe643a0be6f11c8d50d50274d02a519",
+  "code_pin": {
+    "benchmarks/bench_table_probe.py": "a901e9fe5065d00557ab13dea8a2fbb8b788678ff33038952ebe67843a3c6796",
+    "benchmarks/summarize_table_probe.py": "40dd23926a9991c2c07c6ea25271f78ed315ca319e56fc681abf620eb7ff6774",
+    "tests/oracle/table_probe.py": "5eb41f88242d8626962ea89b8f0c54d60519428f2e0ecc4aca0f4199f021f89d",
+    "rust/Cargo.lock": "fb4ebf347d9570c13f4d353a0b65ff84fda2e88cf73cf3a0891a4ba447cc2456",
+    "rust/src/table_probe.rs": "72227268a51f1b5fbd981563e4d9e21fad97883a7425f9d00830fad8ab7e2c0b"
+  },
+  "platform": {
+    "system": "Windows",
+    "release": "11",
+    "machine": "AMD64",
+    "processor": "AMD64 Family 25 Model 33 Stepping 0, AuthenticAMD",
+    "python": "3.14.6",
+    "rustc": "unavailable"
+  }
+}

@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 520" width="1200" height="520" role="img" aria-labelledby="title desc">
+  <title id="title">Organon local agent runtime flow</title>
+  <desc id="desc">An external agent or planner proposes tool calls. A deterministic policy gate checks the tool allowlist, step and per-tool quotas, path prefixes, root lock and context-pack budget clamp. Denied calls record a reason code and are hashed into the trace without executing a tool. Allowed calls run Organon's built-in pure-Rust tools in-process inside the canonical root sandbox with no shell and no network. Tool results are serialized as canonical JSON with arguments, input and result digests and chained by h[i+1] = SHA-256(h[i] || entry). An offline verifier recomputes the chain, checks summary counts, accepts a pinned expected head and can re-execute the plan.</desc>
+  <defs>
+    <marker id="arrow-navy" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#1B365D"/>
+    </marker>
+    <marker id="arrow-orange" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#C85A32"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="1200" height="520" fill="#FFFFFF"/>
+
+  <text x="36" y="44" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="26" font-weight="700" fill="#1B365D">Policy-gated local agent runtime</text>
+  <text x="36" y="68" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="12.5" fill="#4A5568">Deterministic capability policy, in-process built-in tools, canonical JSON and a tamper-evident hash-chained trace</text>
+
+  <!-- External agent -->
+  <rect x="36" y="104" width="172" height="170" rx="12" fill="#FFFFFF" stroke="#1B365D" stroke-width="1.5"/>
+  <text x="50" y="126" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="700" letter-spacing="1.2" fill="#2A7B6F">INPUT</text>
+  <text x="50" y="148" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="700" fill="#1B365D">External agent</text>
+  <line x1="50" y1="157" x2="194" y2="157" stroke="#CBD5E0" stroke-width="1"/>
+  <text x="50" y="177" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" fill="#4A5568">proposed tool calls</text>
+  <text x="50" y="195" font-family="Consolas, Menlo, monospace" font-size="10.5" fill="#1B365D">{tool, arguments}</text>
+  <text x="50" y="219" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" fill="#4A5568">batch plan</text>
+  <text x="50" y="237" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" fill="#4A5568">or interactive</text>
+  <text x="50" y="255" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" fill="#4A5568">session</text>
+
+  <!-- Policy gate -->
+  <rect x="238" y="104" width="200" height="170" rx="12" fill="#FFFFFF" stroke="#1B365D" stroke-width="1.5"/>
+  <text x="252" y="126" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="700" letter-spacing="1.2" fill="#2A7B6F">GATE</text>
+  <text x="252" y="148" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="700" fill="#1B365D">Policy gate</text>
+  <line x1="252" y1="157" x2="424" y2="157" stroke="#CBD5E0" stroke-width="1"/>
+  <text x="252" y="177" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" fill="#4A5568">allowed_tools allowlist</text>
+  <text x="252" y="195" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" fill="#4A5568">max_steps · tool quotas</text>
+  <text x="252" y="213" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" fill="#4A5568">allowed_path_prefixes</text>
+  <text x="252" y="231" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" fill="#4A5568">root lock · budget cap</text>
+  <text x="252" y="253" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" fill="#C85A32">unknown keys rejected</text>
+
+  <!-- Built-in pure-Rust tools -->
+  <rect x="470" y="104" width="200" height="170" rx="12" fill="#FFFFFF" stroke="#1B365D" stroke-width="1.5"/>
+  <text x="484" y="126" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="700" letter-spacing="1.2" fill="#2A7B6F">EXECUTE</text>
+  <text x="484" y="148" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="700" fill="#1B365D">Built-in tools</text>
+  <line x1="484" y1="157" x2="656" y2="157" stroke="#CBD5E0" stroke-width="1"/>
+  <text x="484" y="175" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="10.5" fill="#2A7B6F">pure Rust · in-process</text>
+  <text x="484" y="193" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="10.5" fill="#4A5568">eval-stats · two-by-two</text>
+  <text x="484" y="211" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="10.5" fill="#4A5568">table-probe · skill-audit</text>
+  <text x="484" y="229" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="10.5" fill="#4A5568">context-pack · handoff-create</text>
+  <text x="484" y="247" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="10.5" fill="#4A5568">resume</text>
+  <text x="484" y="265" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="10.5" fill="#C85A32">no shell · no network</text>
+
+  <!-- Canonical JSON -->
+  <rect x="702" y="104" width="172" height="170" rx="12" fill="#FFFFFF" stroke="#1B365D" stroke-width="1.5"/>
+  <text x="716" y="126" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="700" letter-spacing="1.2" fill="#2A7B6F">HASH</text>
+  <text x="716" y="148" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="700" fill="#1B365D">Canonical JSON</text>
+  <line x1="716" y1="157" x2="860" y2="157" stroke="#CBD5E0" stroke-width="1"/>
+  <text x="716" y="177" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" fill="#4A5568">sorted keys, UTF-8</text>
+  <text x="716" y="195" font-family="Consolas, Menlo, monospace" font-size="10" fill="#1B365D">arguments_sha256</text>
+  <text x="716" y="213" font-family="Consolas, Menlo, monospace" font-size="10" fill="#1B365D">input_sha256</text>
+  <text x="716" y="231" font-family="Consolas, Menlo, monospace" font-size="10" fill="#1B365D">result_sha256</text>
+  <text x="716" y="253" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" fill="#C85A32">no wall-clock time</text>
+
+  <!-- Hash-chained trace -->
+  <rect x="904" y="104" width="260" height="170" rx="12" fill="#FFFFFF" stroke="#1B365D" stroke-width="1.5"/>
+  <text x="918" y="126" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="700" letter-spacing="1.2" fill="#2A7B6F">TRACE</text>
+  <text x="918" y="148" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="700" fill="#1B365D">Hash-chained trace</text>
+  <line x1="918" y1="157" x2="1150" y2="157" stroke="#CBD5E0" stroke-width="1"/>
+  <text x="918" y="177" font-family="Consolas, Menlo, monospace" font-size="10" fill="#1B365D">h[0] = SHA-256(trace domain)</text>
+  <text x="918" y="195" font-family="Consolas, Menlo, monospace" font-size="10" fill="#1B365D">h[i+1] = SHA256(h[i] || entry)</text>
+  <text x="918" y="215" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" fill="#4A5568">allowed, denied, failed steps</text>
+  <text x="918" y="233" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" fill="#4A5568">trace_head_sha256 reproducible</text>
+  <text x="918" y="253" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" fill="#C85A32">no timestamps in entries</text>
+
+  <!-- Top-row arrows -->
+  <line x1="208" y1="189" x2="234" y2="189" stroke="#1B365D" stroke-width="2" marker-end="url(#arrow-navy)"/>
+  <line x1="438" y1="189" x2="466" y2="189" stroke="#1B365D" stroke-width="2" marker-end="url(#arrow-navy)"/>
+  <text x="441" y="181" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="700" fill="#2A7B6F">allow</text>
+  <line x1="670" y1="189" x2="698" y2="189" stroke="#1B365D" stroke-width="2" marker-end="url(#arrow-navy)"/>
+  <line x1="874" y1="189" x2="900" y2="189" stroke="#1B365D" stroke-width="2" marker-end="url(#arrow-navy)"/>
+
+  <!-- Deny path -->
+  <line x1="338" y1="274" x2="338" y2="320" stroke="#C85A32" stroke-width="2" marker-end="url(#arrow-orange)"/>
+  <text x="346" y="300" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="700" fill="#C85A32">deny</text>
+
+  <rect x="238" y="324" width="200" height="116" rx="12" fill="#FFFFFF" stroke="#C85A32" stroke-width="1.5"/>
+  <text x="252" y="344" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="700" letter-spacing="1.2" fill="#C85A32">DENY</text>
+  <text x="252" y="364" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="700" fill="#1B365D">Policy denial</text>
+  <line x1="252" y1="373" x2="424" y2="373" stroke="#F3D3C5" stroke-width="1"/>
+  <text x="252" y="391" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" fill="#4A5568">reason code + trace entry</text>
+  <text x="252" y="409" font-family="Consolas, Menlo, monospace" font-size="10" fill="#1B365D">on_deny: continue | stop</text>
+  <text x="252" y="429" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" fill="#C85A32">no tool is executed</text>
+
+  <!-- Denied steps feed the trace -->
+  <polyline points="338,440 338,470 480,470 480,300 1000,300 1000,278" fill="none" stroke="#C85A32" stroke-width="2" marker-end="url(#arrow-orange)"/>
+  <text x="500" y="293" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="10.5" fill="#C85A32">denied steps are hashed into the chain too</text>
+
+  <!-- Offline verifier -->
+  <line x1="1108" y1="274" x2="1108" y2="320" stroke="#1B365D" stroke-width="2" marker-end="url(#arrow-navy)"/>
+  <text x="1116" y="300" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="10.5" fill="#4A5568">audit</text>
+
+  <rect x="904" y="324" width="260" height="116" rx="12" fill="#FFFFFF" stroke="#2A7B6F" stroke-width="1.5"/>
+  <text x="918" y="344" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="700" letter-spacing="1.2" fill="#2A7B6F">VERIFY</text>
+  <text x="918" y="364" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="700" fill="#1B365D">Offline verifier</text>
+  <line x1="918" y1="373" x2="1150" y2="373" stroke="#CBD5E0" stroke-width="1"/>
+  <text x="918" y="391" font-family="Consolas, Menlo, monospace" font-size="10" fill="#1B365D">runtime-verify --trace-json</text>
+  <text x="918" y="409" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" fill="#4A5568">recompute chain + counts</text>
+  <text x="918" y="429" font-family="Consolas, Menlo, monospace" font-size="10" fill="#1B365D">--expected-head / --re-execute</text>
+
+  <text x="36" y="502" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="11.5" fill="#4A5568">Deterministic by construction: no shell, no network, no wall-clock time in hashed entries; pin trace_head_sha256 out of band with --expected-head.</text>
+</svg>

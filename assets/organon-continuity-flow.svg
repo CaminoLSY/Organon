@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 500" width="1200" height="500" role="img" aria-labelledby="title desc">
+  <title id="title">Organon agent continuity flow</title>
+  <desc id="desc">A research agent packs selected workspace files with context-pack under an explicit byte budget, records a content-addressed handoff with handoff-create that separates verified findings from open questions and pins artifacts by SHA-256, passes the Markdown briefing or handoff JSON to a new session or agent, and resumes with the resume tool, which recomputes handoff_id and stream-hashes every pinned artifact inside the canonical root to report clean or drifted. Sandbox checks and canonical JSON digests underpin every step.</desc>
+  <defs>
+    <marker id="arrow-navy" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#1B365D"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="1200" height="500" fill="#FFFFFF"/>
+
+  <!-- Header -->
+  <text x="40" y="46" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="28" font-weight="700" fill="#1B365D">Agent continuity — content-addressed handoffs</text>
+  <text x="40" y="72" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="13.5" fill="#4A5568">Budgeted context, verified findings kept apart from open questions, SHA-256 pinned artifacts, and a drift check on resume</text>
+
+  <!-- Step 1: context-pack -->
+  <rect x="36" y="110" width="208" height="190" rx="12" fill="#FFFFFF" stroke="#1B365D" stroke-width="1.5"/>
+  <text x="52" y="128" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="10" font-weight="700" letter-spacing="1.1" fill="#2A7B6F">STEP 1 · PACK</text>
+  <text x="52" y="150" font-family="Consolas, Menlo, monospace" font-size="14" font-weight="700" fill="#1B365D">context-pack</text>
+  <line x1="52" y1="161" x2="228" y2="161" stroke="#CBD5E0" stroke-width="1"/>
+  <text x="52" y="182" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="11.5" fill="#4A5568">relative to --root only</text>
+  <text x="52" y="202" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="11.5" fill="#4A5568">deduped, path-sorted</text>
+  <text x="52" y="222" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="11.5" fill="#4A5568">UTF-8 boundary truncation</text>
+  <text x="52" y="242" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="11.5" fill="#C85A32">omitted + non-UTF-8 listed</text>
+  <text x="52" y="262" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="11.5" fill="#4A5568">budget bounds content bytes</text>
+  <text x="52" y="282" font-family="Consolas, Menlo, monospace" font-size="10.5" fill="#1B365D">packet_id = SHA-256(core)</text>
+
+  <!-- Arrow 1 -> 2 -->
+  <line x1="246" y1="205" x2="262" y2="205" stroke="#1B365D" stroke-width="2" marker-end="url(#arrow-navy)"/>
+
+  <!-- Step 2: handoff-create -->
+  <rect x="266" y="110" width="208" height="190" rx="12" fill="#FFFFFF" stroke="#1B365D" stroke-width="1.5"/>
+  <text x="282" y="128" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="10" font-weight="700" letter-spacing="1.1" fill="#2A7B6F">STEP 2 · HAND OFF</text>
+  <text x="282" y="150" font-family="Consolas, Menlo, monospace" font-size="14" font-weight="700" fill="#1B365D">handoff-create</text>
+  <line x1="282" y1="161" x2="458" y2="161" stroke="#CBD5E0" stroke-width="1"/>
+  <text x="282" y="182" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="11.5" fill="#4A5568">goal + constraints</text>
+  <text x="282" y="202" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="11.5" fill="#4A5568">verified findings: claim</text>
+  <text x="282" y="222" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="11.5" fill="#4A5568">+ evidence pointer</text>
+  <text x="282" y="242" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="11.5" fill="#4A5568">open questions kept apart</text>
+  <text x="282" y="262" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="11.5" fill="#C85A32">artifacts pinned by SHA-256</text>
+  <text x="282" y="282" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="11.5" fill="#4A5568">parent_handoff_id lineage</text>
+
+  <!-- Arrow 2 -> 3 -->
+  <line x1="476" y1="205" x2="492" y2="205" stroke="#1B365D" stroke-width="2" marker-end="url(#arrow-navy)"/>
+
+  <!-- Step 3: new session / agent -->
+  <rect x="496" y="110" width="208" height="190" rx="12" fill="#F2F7F6" stroke="#2A7B6F" stroke-width="1.5"/>
+  <text x="512" y="128" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="10" font-weight="700" letter-spacing="1.1" fill="#2A7B6F">STEP 3 · TRANSFER</text>
+  <text x="512" y="150" font-family="Consolas, Menlo, monospace" font-size="14" font-weight="700" fill="#2A7B6F">new session / agent</text>
+  <line x1="512" y1="161" x2="688" y2="161" stroke="#B7D4CF" stroke-width="1"/>
+  <text x="512" y="182" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="11.5" fill="#4A5568">Markdown briefing or</text>
+  <text x="512" y="202" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="11.5" fill="#4A5568">handoff JSON moves</text>
+  <text x="512" y="222" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="11.5" fill="#4A5568">across model, tool or</text>
+  <text x="512" y="242" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="11.5" fill="#4A5568">machine with the same</text>
+  <text x="512" y="262" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="11.5" fill="#4A5568">handoff_id and pinned</text>
+  <text x="512" y="282" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="11.5" fill="#4A5568">artifact digests intact</text>
+
+  <!-- Arrow 3 -> 4 -->
+  <line x1="706" y1="205" x2="722" y2="205" stroke="#1B365D" stroke-width="2" marker-end="url(#arrow-navy)"/>
+
+  <!-- Step 4: resume -->
+  <rect x="726" y="110" width="208" height="190" rx="12" fill="#FFFFFF" stroke="#1B365D" stroke-width="1.5"/>
+  <text x="742" y="128" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="10" font-weight="700" letter-spacing="1.1" fill="#2A7B6F">STEP 4 · VERIFY</text>
+  <text x="742" y="150" font-family="Consolas, Menlo, monospace" font-size="14" font-weight="700" fill="#1B365D">resume</text>
+  <line x1="742" y1="161" x2="918" y2="161" stroke="#CBD5E0" stroke-width="1"/>
+  <text x="742" y="182" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="11.5" fill="#4A5568">recompute handoff_id</text>
+  <text x="742" y="202" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="11.5" fill="#C85A32">mismatch = handoff_tampered</text>
+  <text x="742" y="222" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="11.5" fill="#4A5568">stream-hash each artifact</text>
+  <text x="742" y="242" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="11.5" fill="#4A5568">inside canonical --root</text>
+  <text x="742" y="262" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="11.5" fill="#4A5568">changed / missing / blocked</text>
+  <text x="742" y="282" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="11.5" fill="#4A5568">blocked paths are never read</text>
+
+  <!-- Arrow 4 -> 5 -->
+  <line x1="936" y1="205" x2="952" y2="205" stroke="#1B365D" stroke-width="2" marker-end="url(#arrow-navy)"/>
+
+  <!-- Step 5: outcome -->
+  <rect x="956" y="110" width="208" height="190" rx="12" fill="#FDF3EE" stroke="#C85A32" stroke-width="1.5"/>
+  <text x="972" y="128" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="10" font-weight="700" letter-spacing="1.1" fill="#2A7B6F">STEP 5 · OUTCOME</text>
+  <text x="972" y="150" font-family="Consolas, Menlo, monospace" font-size="14" font-weight="700" fill="#C85A32">clean | drifted</text>
+  <line x1="972" y1="161" x2="1148" y2="161" stroke="#E8C4B4" stroke-width="1"/>
+  <text x="972" y="182" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#2A7B6F">clean: every pinned artifact</text>
+  <text x="972" y="202" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="11.5" fill="#4A5568">matches its handoff digest</text>
+  <text x="972" y="226" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#C85A32">drifted: re-verify affected</text>
+  <text x="972" y="246" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="11.5" fill="#4A5568">evidence, revise dependent</text>
+  <text x="972" y="266" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="11.5" fill="#4A5568">claims and next actions</text>
+  <text x="972" y="286" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="11.5" fill="#4A5568">before continuing the work</text>
+
+  <!-- Sandbox and hash core band -->
+  <rect x="36" y="324" width="1128" height="82" rx="12" fill="#F5F7FA" stroke="#CBD5E0" stroke-width="1"/>
+  <text x="56" y="350" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#1B365D">Sandbox gate + canonical JSON core</text>
+  <text x="56" y="373" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="11.5" fill="#4A5568">Canonical --root · relative-only paths · reject .., drive prefixes (C:) and symlink/junction escapes · regular files only · size caps · no network, no writes</text>
+  <text x="56" y="393" font-family="Consolas, Menlo, monospace" font-size="10.5" fill="#1B365D">handoff_id = SHA-256(canonical_json(core))  ·  packet_id = SHA-256(canonical_json(context core))  ·  sorted keys, compact UTF-8 JSON</text>
+
+  <!-- Footer / trust boundary -->
+  <text x="40" y="434" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="11.5" fill="#0F172A">Trust boundary: digests prove content identity and detect tampering relative to a trusted handoff_id or packet_id. If an attacker replaces both the</text>
+  <text x="40" y="452" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="11.5" fill="#0F172A">content and its id, trust must come from sharing the id out of band.</text>
+  <text x="40" y="478" font-family="Consolas, Menlo, monospace" font-size="10.5" fill="#718096">organon context-pack · handoff-create · resume  |  CLI + stdio MCP server (7 tools), one pure-Rust binary (#![forbid(unsafe_code)])</text>
+</svg>
