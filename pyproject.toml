@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "organon-skills"
+version = "0.1.0"
+description = "Portable agent skills and workflows for scientific research."
+requires-python = ">=3.10"
+license = "MIT"
+
+[tool.setuptools]
+packages = []
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
