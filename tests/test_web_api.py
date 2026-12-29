@@ -415,8 +415,8 @@ def test_compat_and_export_endpoints_roundtrip(ui_env):
     assert status == 200
     marketplace = json_body(payload)
     assert marketplace["needs_confirmation"] is False
-    target = Path(marketplace["directory"])
-    assert target == out_mp / "organon-marketplace"
+    target = Path(marketplace["directory"]).resolve()
+    assert target == (out_mp / "organon-marketplace").resolve()
     manifest = json.loads((target / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8"))
     assert manifest == {
         "name": "web-bundle",
@@ -680,8 +680,8 @@ def test_cross_module_targets_collections_and_switch_roundtrip(ui_env):
     assert status == 200, body
     state = json_body(body)
     custom = next(t for t in state["targets"] if t["id"] == "custom-local")
-    target_skills = Path(custom["skills_dir"])
-    assert target_skills.is_relative_to(workspace)
+    target_skills = Path(custom["skills_dir"]).resolve()
+    assert target_skills.is_relative_to(workspace.resolve())
     assert not target_skills.exists(), "save_target must not create or modify target dirs"
 
     # Invalid target id is rejected cleanly with HTTP 400 and does not mutate target list.

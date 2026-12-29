@@ -1075,6 +1075,7 @@ fn link_mode_link_creates_symlink_or_falls_back_to_copy_with_warning() {
     )
     .unwrap();
     let warnings = applied["applied"]["warnings"].as_array().unwrap();
+    assert!(warnings.iter().all(|w| w.is_string()));
     let info = links::inspect_entry(&t1.join("alpha"));
     assert!(info.exists);
     if info.is_link {

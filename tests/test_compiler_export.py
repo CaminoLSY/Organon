@@ -375,8 +375,8 @@ def test_marketplace_export_claude_codex_and_managed_directory():
         assert result["needs_confirmation"] is False
         assert result["marketplace_format"] == "claude"
         assert result["marketplace_manifest_rel"] == ".claude-plugin/marketplace.json"
-        target = Path(result["directory"])
-        assert target == workspace / "mp-claude" / "organon-marketplace"
+        target = Path(result["directory"]).resolve()
+        assert target == (workspace / "mp-claude" / "organon-marketplace").resolve()
         manifest = json.loads((target / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8"))
         assert manifest == {
             "name": "my-bundle",
