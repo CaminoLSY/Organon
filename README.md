@@ -19,13 +19,15 @@ Calm, warm, precise — complex underneath, simple on the surface. Both light an
 
 ![Organon dark theme](assets/screenshots/dark-mode.png)
 
-The ten design principles and Organon visual tokens are documented in [docs/DESIGN.md](docs/DESIGN.md). The two home views:
+The ten design principles and Organon visual tokens are documented in [docs/DESIGN.md](docs/DESIGN.md). Opening a skill slides out a non-modal detail drawer on the right (closing with `Esc` returns to the clean single column); staged edits gather in a quiet bottom dock with `预览变更` and one-click undo. The two home views:
 
 | 列表视图（默认首页） | 专业矩阵视图（`⊞` 一键切换） |
 |---|---|
 | 回答「这是什么、有什么用、启用在哪几个应用」；收藏、分组（Collections）与 `Ctrl K` 搜索都在这里。 | 干净的 `✓` / `–` 勾选矩阵，适合批量开关；共享目录、版本差异与云端暂存如实标注、按需查看。 |
 
-![Professional matrix view](assets/screenshots/hub-matrix.png)
+| 专业矩阵（批量勾选） | 右侧非模态详情抽屉（按需展开、Esc 回到单栏） |
+|---|---|
+| ![Professional matrix view](assets/screenshots/hub-matrix.png) | ![Skill detail drawer](assets/screenshots/detail-drawer.png) |
 
 ## What it does (backend & safety guarantees)
 
@@ -159,12 +161,12 @@ Measured on a release binary (`v0.3.0`, Windows 11 x86_64, 7 trials, median; **s
 
 | Operation (end-to-end CLI subprocess wall time) | Median | Min–Max |
 |---|---:|---:|
-| `hub matrix` (14 skills × 7 targets: SHA-256, link topology, static audit) | 124.5 ms | 114.4–1064.7 ms |
-| `hub plan` (5-skill switch on 1 target) | 34.7 ms | 32.9–88.0 ms |
-| `hub apply` (backup + atomic switch of 5 skills) | 101.1 ms | 92.8–164.1 ms |
-| `hub undo` (restores pre-apply tree byte-for-byte: verified 7/7) | 147.9 ms | 135.1–181.6 ms |
-| `export` `skill_zip` (4 skills; deterministic across 7/7 trials) | 39.1 ms | 38.4–42.4 ms |
-| `export` `plugin_zip` (4 skills; deterministic across 7/7 trials) | 31.1 ms | 29.4–34.2 ms |
+| `hub matrix` (14 skills × 7 targets: SHA-256, link topology, static audit) | 128.2 ms | 105.5–152.6 ms |
+| `hub plan` (5-skill switch on 1 target) | 39.6 ms | 35.7–42.7 ms |
+| `hub apply` (backup + atomic switch of 5 skills) | 116.4 ms | 109.1–125.6 ms |
+| `hub undo` (restores pre-apply tree byte-for-byte: verified 7/7) | 173.7 ms | 151.3–188.6 ms |
+| `export` `skill_zip` (4 skills; deterministic across 7/7 trials) | 47.7 ms | 44.7–52.3 ms |
+| `export` `plugin_zip` (4 skills; deterministic across 7/7 trials) | 35.2 ms | 33.0–41.2 ms |
 
 Reproduce with `python benchmarks/bench_skill_hub.py --trials 7` (`ORGANON_BIN` or `--binary` selects the binary).
 

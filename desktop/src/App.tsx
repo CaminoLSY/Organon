@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiCall, errorCode, errorMessage, errorStatus } from './api';
-import { DetailDialog } from './DetailDialog';
+import { DetailDrawer } from './DetailDrawer';
 import {
   ExportDialog,
   NewCollectionDialog,
@@ -19,7 +19,6 @@ import type {
 } from './types';
 
 type ModalState =
-  | { type: 'detail'; name: string }
   | { type: 'preview' }
   | { type: 'new-skill' }
   | { type: 'collection' }
@@ -67,6 +66,7 @@ export default function App() {
   const [showExtraInstalled, setShowExtraInstalled] = useState<boolean>(false);
   const [closedDesktop, setClosedDesktop] = useState<boolean>(false);
   const [mobileOpen, setMobileOpen] = useState<boolean>(false);
+  const [selectedSkill, setSelectedSkill] = useState<string | null>(null);
   const [favorites, setFavorites] = useState<Set<string>>(() => {
     try {
       const raw = localStorage.getItem(FAV_KEY);
@@ -84,6 +84,7 @@ export default function App() {
   const [applyBusy, setApplyBusy] = useState(false);
   const [planNotice, setPlanNotice] = useState<string | null>(null);
   const lastPlanReq = useRef<Record<string, unknown> | null>(null);
+  const listRef = useRef<HTMLElement | null>(null);
 
   const toastTimer = useRef<number | null>(null);
   const pushToast = useCallback((text: string, txnId?: string) => {
@@ -142,18 +143,39 @@ export default function App() {
   }, [closedDesktop, mobileOpen]);
 
   useEffect(() => {
+    document.body.classList.toggle('detail-open', selectedSkill !== null);
+    return () => {
+      document.body.classList.remove('detail-open');
+    };
+  }, [selectedSkill]);
+
+  const closeDetail = useCallback((skillName?: string | null) => {
+    const name = skillName ?? selectedSkill;
+    setSelectedSkill(null);
+    if (name) {
+      window.requestAnimationFrame(() => {
+        const btn = document.querySelector(`[data-skill="${CSS.escape(name)}"] .desc`) as HTMLElement | null;
+        btn?.focus();
+      });
+    }
+  }, [selectedSkill]);
+
+  useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setMobileOpen(false);
         setModal({ type: 'search' });
-      } else if (e.key === 'Escape') {
-        setMobileOpen(false);
+        return;
+      }
+      if (e.key === 'Escape' && !modal) {
+        if (mobileOpen) setMobileOpen(false);
+        else if (selectedSkill) closeDetail();
       }
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, []);
+  }, [modal, mobileOpen, selectedSkill, closeDetail]);
 
   const baseOn = useCallback(
     (targetId: string, skillName: string): boolean => {
@@ -195,15 +217,18 @@ export default function App() {
     [pending, baseOn],
   );
 
-  const stagedCount = useMemo(
-    () => Object.keys(pending).filter((k) => {
-      const idx = k.indexOf('::');
-      const tid = k.slice(0, idx);
-      const name = k.slice(idx + 2);
-      return pending[k] !== baseOn(tid, name);
-    }).length,
+  const stagedKeys = useMemo(
+    () =>
+      Object.keys(pending).filter((k) => {
+        const idx = k.indexOf('::');
+        const tid = k.slice(0, idx);
+        const name = k.slice(idx + 2);
+        return pending[k] !== baseOn(tid, name);
+      }),
     [pending, baseOn],
   );
+  const stagedCount = stagedKeys.length;
+  const stagedTargetCount = new Set(stagedKeys.map((k) => k.slice(0, k.indexOf('::')))).size;
 
   const toggleFavorite = useCallback((name: string) => {
     setFavorites((prev) => {
@@ -253,22 +278,19 @@ export default function App() {
     return { changes, link_mode: 'auto' };
   }, [matrix, pending, baseOn]);
 
-  const fetchPlan = useCallback(
-    async (reqPayload: Record<string, unknown>, preserveNotice?: string) => {
-      lastPlanReq.current = reqPayload;
-      setPlanLoading(true);
-      setPlanNotice(preserveNotice ?? null);
-      try {
-        const p = await apiCall<PlanResponse>('POST', '/api/plan', reqPayload);
-        setPlan(p);
-      } catch (err) {
-        setPlanNotice(`无法生成预览：${errorMessage(err)}`);
-      } finally {
-        setPlanLoading(false);
-      }
-    },
-    [],
-  );
+  const fetchPlan = useCallback(async (reqPayload: Record<string, unknown>, preserveNotice?: string) => {
+    lastPlanReq.current = reqPayload;
+    setPlanLoading(true);
+    setPlanNotice(preserveNotice ?? null);
+    try {
+      const p = await apiCall<PlanResponse>('POST', '/api/plan', reqPayload);
+      setPlan(p);
+    } catch (err) {
+      setPlanNotice(`无法生成预览：${errorMessage(err)}`);
+    } finally {
+      setPlanLoading(false);
+    }
+  }, []);
 
   const openPreview = useCallback(() => {
     if (stagedCount === 0) return;
@@ -283,9 +305,7 @@ export default function App() {
     setApplyBusy(true);
     setPlanNotice(null);
     try {
-      const body: Record<string, unknown> = {
-        expected_plan_id: plan.plan_id,
-      };
+      const body: Record<string, unknown> = { expected_plan_id: plan.plan_id };
       if (plan.selection) body.selection = plan.selection;
       else body.selection = lastPlanReq.current;
       const res = await apiCall<ApplyResponse>('POST', '/api/apply', body);
@@ -297,7 +317,7 @@ export default function App() {
     } catch (err) {
       if (errorStatus(err) === 409 || errorCode(err) === 'stale_plan') {
         await fetchPlan(
-          lastPlanReq.current,
+          lastPlanReq.current!,
           '有应用在预览后发生了变化。已为你刷新最新预览，请确认后再应用。',
         );
       } else {
@@ -327,10 +347,7 @@ export default function App() {
     [pushToast, refreshMatrix],
   );
 
-  const libraryNames = useMemo(
-    () => (matrix ? matrix.library.map((s) => s.name) : []),
-    [matrix],
-  );
+  const libraryNames = useMemo(() => (matrix ? matrix.library.map((s) => s.name) : []), [matrix]);
   const libMap = useMemo(() => {
     const m = new Map<string, MatrixResponse['library'][number]>();
     if (matrix) for (const s of matrix.library) m.set(s.name, s);
@@ -369,13 +386,9 @@ export default function App() {
     : undefined;
 
   let sectionNames: string[] = [];
-  if (section === 'library') {
-    sectionNames = libraryNames;
-  } else if (section === 'favorites') {
-    sectionNames = libraryNames.filter((n) => favorites.has(n));
-  } else if (activeCollection) {
-    sectionNames = activeCollection.skills.filter((n) => libMap.has(n));
-  }
+  if (section === 'library') sectionNames = libraryNames;
+  else if (section === 'favorites') sectionNames = libraryNames.filter((n) => favorites.has(n));
+  else if (activeCollection) sectionNames = activeCollection.skills.filter((n) => libMap.has(n));
 
   const filterTargetId = targetFilter === '-1' || targetFilter === '__manage' ? null : targetFilter;
 
@@ -384,7 +397,6 @@ export default function App() {
 
   const enabledCountOn = (name: string): number =>
     localTargets.filter((t) => baseOn(t.id, name)).length;
-
   const enabledNamesOn = (name: string): string[] =>
     localTargets.filter((t) => baseOn(t.id, name)).map((t) => t.label);
 
@@ -398,8 +410,7 @@ export default function App() {
 
   const matrixTargetCols = (() => {
     if (filterTargetId) return matrix.targets.filter((t) => t.id === filterTargetId);
-    const base = showCloudCols ? matrix.targets : localTargets;
-    return base;
+    return showCloudCols ? matrix.targets : localTargets;
   })();
 
   const extraInstalledCount = matrix.matrix_rows.filter((r) => !r.in_library).length;
@@ -418,47 +429,48 @@ export default function App() {
     setTab(0);
     setTargetFilter('-1');
     setMobileOpen(false);
+    setSelectedSkill(null);
   }
 
   const gridCols = `minmax(190px, 1fr) repeat(${Math.max(1, matrixTargetCols.length)}, 110px)`;
   const gridMinWidth = `${210 + Math.max(1, matrixTargetCols.length) * 110}px`;
 
-  const sharedLabels = new Map<string, string[]>();
-  for (const g of matrix.shared_directories || []) {
-    for (const id of g.targets) {
-      const others = g.targets
-        .filter((x) => x !== id)
-        .map((x) => matrix.targets.find((t) => t.id === x)?.label || x);
-      sharedLabels.set(id, others);
-    }
-  }
+  const toggleSidebar = () => {
+    if (window.matchMedia('(max-width: 760px)').matches) setMobileOpen((o) => !o);
+    else setClosedDesktop((c) => !c);
+  };
 
   return (
     <>
       <div className="mobile-shade" onClick={() => setMobileOpen(false)} />
-      <aside>
+      <aside className="sidebar">
         <div className="between">
           <div className="brand">
             <BrandMark />
             Organon
           </div>
-          <button
-            type="button"
-            className="icon"
-            aria-label="收起侧栏"
-            onClick={() => {
-              if (window.matchMedia('(max-width: 760px)').matches) setMobileOpen(false);
-              else setClosedDesktop(true);
-            }}
-          >
-            <Icon name="side" />
-          </button>
+          <div className="group" style={{ gap: 0 }}>
+            <button
+              type="button"
+              className="icon"
+              aria-label="搜索"
+              title="搜索技能 (Ctrl K)"
+              onClick={() => {
+                setMobileOpen(false);
+                setModal({ type: 'search' });
+              }}
+            >
+              <Icon name="search" />
+            </button>
+            <button type="button" className="icon" aria-label="收起侧栏" onClick={toggleSidebar}>
+              <Icon name="side" />
+            </button>
+          </div>
         </div>
         <nav aria-label="主导航">
-          <button type="button" onClick={() => setModal({ type: 'search' })}>
-            <Icon name="search" />
-            <span className="nav-label">搜索技能</span>
-            <small>Ctrl K</small>
+          <button type="button" onClick={() => setModal({ type: 'new-skill' })}>
+            <Icon name="plus" />
+            <span className="nav-label">添加技能</span>
           </button>
           <button
             type="button"
@@ -475,6 +487,10 @@ export default function App() {
           >
             <Icon name="star" />
             <span className="nav-label">我的收藏</span>
+          </button>
+          <button type="button" onClick={() => setModal({ type: 'targets' })}>
+            <Icon name="box" />
+            <span className="nav-label">应用与目录</span>
           </button>
           <h3>
             <span>分组</span>
@@ -505,10 +521,6 @@ export default function App() {
           })}
         </nav>
         <footer>
-          <button type="button" className="nav-row" onClick={() => setDark((d) => !d)}>
-            <Icon name={dark ? 'sun' : 'moon'} />
-            {dark ? '浅色模式' : '深色模式'}
-          </button>
           <div className="line account">
             <span className="avatar">O</span>
             <div>
@@ -519,32 +531,75 @@ export default function App() {
         </footer>
       </aside>
 
-      <button
-        type="button"
-        className="icon floating-open"
-        aria-label="展开侧栏"
-        onClick={() => {
-          if (window.matchMedia('(max-width: 760px)').matches) setMobileOpen(true);
-          else setClosedDesktop(false);
-        }}
-      >
-        <Icon name="side" />
-      </button>
-
       <main>
-        <div className="wrap">
+        <div className="topbar-strip">
+          <div className="topbar-left">
+            <button
+              type="button"
+              className="icon"
+              aria-label="切换侧栏"
+              title={closedDesktop ? '展开侧栏' : '收起侧栏'}
+              onClick={toggleSidebar}
+            >
+              <Icon name="side" />
+            </button>
+            <span className="crumb">{pageTitle}</span>
+          </div>
+          <div className="topbar-right">
+            <button
+              type="button"
+              className="icon"
+              aria-label="导出"
+              title="导出技能"
+              onClick={() => setModal({ type: 'export' })}
+            >
+              <Icon name="export" />
+            </button>
+            <button
+              type="button"
+              className="icon"
+              aria-label="切换深浅色"
+              title={dark ? '切换为浅色模式' : '切换为深色模式'}
+              onClick={() => setDark((d) => !d)}
+            >
+              <Icon name={dark ? 'sun' : 'moon'} />
+            </button>
+            <button
+              type="button"
+              className="icon mobile-only-btn"
+              aria-label="移动端添加技能"
+              title="添加技能"
+              onClick={() => setModal({ type: 'new-skill' })}
+            >
+              <Icon name="plus" />
+            </button>
+          </div>
+        </div>
+
+        <div className="wrap wrap-pad">
           <header className="topbar">
             <h1>
               {pageTitle}
               <small>{view === 'matrix' ? matrixRows.length : listFilteredNames.length}</small>
             </h1>
-            <div className="group" style={{ gap: 8 }}>
-              <button type="button" className="secondary-btn" onClick={() => setModal({ type: 'export' })}>
-                导出
+            <div className="group" style={{ gap: 3 }}>
+              <button
+                type="button"
+                className={`icon${view === 'list' ? ' sel' : ''}`}
+                title="列表视图"
+                aria-label="列表视图"
+                onClick={() => setView('list')}
+              >
+                <Icon name="list" />
               </button>
-              <button type="button" className="primary" onClick={() => setModal({ type: 'new-skill' })}>
-                <Icon name="plus" />
-                添加技能
+              <button
+                type="button"
+                className={`icon${view === 'matrix' ? ' sel' : ''}`}
+                title="矩阵视图"
+                aria-label="矩阵视图"
+                onClick={() => setView('matrix')}
+              >
+                <Icon name="grid" />
               </button>
             </div>
           </header>
@@ -568,11 +623,8 @@ export default function App() {
                   aria-label="筛选应用"
                   value={targetFilter}
                   onChange={(e) => {
-                    if (e.target.value === '__manage') {
-                      setModal({ type: 'targets' });
-                    } else {
-                      setTargetFilter(e.target.value);
-                    }
+                    if (e.target.value === '__manage') setModal({ type: 'targets' });
+                    else setTargetFilter(e.target.value);
                   }}
                 >
                   <option value="-1">全部应用</option>
@@ -585,44 +637,25 @@ export default function App() {
                 </select>
                 <Icon name="down" />
               </label>
-              <span className="sep" />
-              <button
-                type="button"
-                className={`icon${view === 'list' ? ' sel' : ''}`}
-                title="列表视图"
-                aria-label="列表视图"
-                onClick={() => setView('list')}
-              >
-                <Icon name="list" />
-              </button>
-              <button
-                type="button"
-                className={`icon${view === 'matrix' ? ' sel' : ''}`}
-                title="矩阵视图"
-                aria-label="矩阵视图"
-                onClick={() => setView('matrix')}
-              >
-                <Icon name="grid" />
-              </button>
             </div>
           </div>
 
-          {stagedCount > 0 ? (
-            <div className="notice" role="status">
-              <span>{stagedCount} 项更改待应用</span>
-              <div className="group">
-                <button type="button" onClick={() => setPending({})}>
-                  放弃
-                </button>
-                <button type="button" onClick={openPreview}>
-                  预览变更
-                </button>
-              </div>
-            </div>
-          ) : null}
-
           {view === 'list' ? (
-            <section aria-label="技能列表">
+            <section
+              aria-label="技能列表"
+              ref={listRef}
+              onKeyDown={(e) => {
+                if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+                const container = listRef.current;
+                if (!container) return;
+                const items = Array.from(container.querySelectorAll<HTMLElement>('.row .desc'));
+                const idx = items.indexOf(document.activeElement as HTMLElement);
+                if (idx < 0) return;
+                e.preventDefault();
+                const nextIdx = e.key === 'ArrowDown' ? Math.min(items.length - 1, idx + 1) : Math.max(0, idx - 1);
+                items[nextIdx]?.focus();
+              }}
+            >
               {listFilteredNames.length > 0 ? (
                 listFilteredNames.map((name) => {
                   const lib = libMap.get(name);
@@ -636,14 +669,14 @@ export default function App() {
                       ? `${enabledCountOn(name)} 个应用`
                       : '未启用';
                   const infoTargets = filterTargetId
-                    ? (matrix.targets.find((t) => t.id === filterTargetId)?.label ?? '')
+                    ? matrix.targets.find((t) => t.id === filterTargetId)?.label ?? ''
                     : enabledNamesOn(name).join('、');
                   return (
                     <div
-                      className="row"
+                      className={`row${selectedSkill === name ? ' is-selected' : ''}`}
                       key={name}
                       data-skill={name}
-                      onClick={() => setModal({ type: 'detail', name })}
+                      onClick={() => setSelectedSkill(name)}
                     >
                       <Icon name={skillIcon(name)} className="sk" />
                       <button
@@ -651,7 +684,7 @@ export default function App() {
                         className="desc"
                         onClick={(e) => {
                           e.stopPropagation();
-                          setModal({ type: 'detail', name });
+                          setSelectedSkill(name);
                         }}
                       >
                         <b>{name}</b>
@@ -705,7 +738,7 @@ export default function App() {
                       <button
                         type="button"
                         className="matrix-skill"
-                        onClick={() => setModal({ type: 'detail', name })}
+                        onClick={() => setSelectedSkill(name)}
                         title={lib?.description || name}
                       >
                         <b style={{ fontWeight: 600 }}>{name}</b>
@@ -745,19 +778,10 @@ export default function App() {
                   {showCloudCols ? '隐藏云端导出列' : '显示云端导出列'}
                 </button>
                 {extraInstalledCount > 0 ? (
-                  <button
-                    type="button"
-                    className="link-btn"
-                    onClick={() => setShowExtraInstalled((s) => !s)}
-                  >
-                    {showExtraInstalled
-                      ? '隐藏未加入技能库的本机项'
-                      : `查看本机未入库的 ${extraInstalledCount} 项`}
+                  <button type="button" className="link-btn" onClick={() => setShowExtraInstalled((s) => !s)}>
+                    {showExtraInstalled ? '隐藏未加入技能库的本机项' : `查看本机未入库的 ${extraInstalledCount} 项`}
                   </button>
                 ) : null}
-                <button type="button" className="link-btn" onClick={() => setModal({ type: 'targets' })}>
-                  管理应用与目录
-                </button>
               </div>
             </section>
           )}
@@ -785,29 +809,36 @@ export default function App() {
               </button>
             </div>
           ) : null}
-
-          {view === 'list' && sharedLabels.size > 0 && (matrix.shared_directories?.length ?? 0) > 0 ? (
-            <p className="hint" style={{ fontSize: 13.5, marginTop: 18 }}>
-              提示：部分应用共用同一目录。列表中的“应用数”按本地应用统计；打开技能详情可查看具体启用了哪些应用。
-            </p>
-          ) : null}
         </div>
       </main>
 
-      {modal?.type === 'detail' ? (
-        <DetailDialog
-          name={modal.name}
+      {selectedSkill ? (
+        <DetailDrawer
+          name={selectedSkill}
           matrix={matrix}
           isOn={isOn}
           isStaged={isStaged}
           onToggle={togglePending}
-          isFavorite={favorites.has(modal.name)}
-          onToggleFavorite={() => toggleFavorite(modal.name)}
-          hasStagedForSkill={stagedCount > 0}
-          onPreview={openPreview}
+          isFavorite={favorites.has(selectedSkill)}
+          onToggleFavorite={() => toggleFavorite(selectedSkill)}
           onExport={(skillName) => setModal({ type: 'export', initialSkill: skillName })}
-          onClose={() => setModal(null)}
+          onClose={() => closeDetail()}
         />
+      ) : null}
+
+      {stagedCount > 0 ? (
+        <div className="stage-dock" role="region" aria-label="待应用的更改">
+          <span className="dock-count">{stagedCount} 项待变更</span>
+          <span className="dock-sub">涉及 {stagedTargetCount} 个应用</span>
+          <div className="group" style={{ gap: 6 }}>
+            <button type="button" className="secondary-btn" onClick={() => setPending({})}>
+              放弃
+            </button>
+            <button type="button" className="primary" onClick={openPreview}>
+              预览变更
+            </button>
+          </div>
+        </div>
       ) : null}
 
       {modal?.type === 'preview' ? (
@@ -831,6 +862,7 @@ export default function App() {
             setTab(0);
             setTargetFilter('-1');
             await refreshAll();
+            setSelectedSkill(created);
             pushToast(`已创建技能 ${created}`);
           }}
         />
@@ -846,26 +878,18 @@ export default function App() {
             setSection(`col:${name}`);
             setTab(0);
             setTargetFilter('-1');
+            setSelectedSkill(null);
             pushToast('已保存分组');
           }}
         />
       ) : null}
 
       {modal?.type === 'export' ? (
-        <ExportDialog
-          matrix={matrix}
-          initialSkill={modal.initialSkill}
-          onClose={() => setModal(null)}
-        />
+        <ExportDialog matrix={matrix} initialSkill={modal.initialSkill} onClose={() => setModal(null)} />
       ) : null}
 
       {modal?.type === 'targets' ? (
-        <TargetsDialog
-          matrix={matrix}
-          state={state}
-          onClose={() => setModal(null)}
-          onChanged={refreshAll}
-        />
+        <TargetsDialog matrix={matrix} state={state} onClose={() => setModal(null)} onChanged={refreshAll} />
       ) : null}
 
       {modal?.type === 'search' ? (
@@ -873,7 +897,10 @@ export default function App() {
           matrix={matrix}
           dark={dark}
           view={view}
-          onOpenSkill={(name) => setModal({ type: 'detail', name })}
+          onOpenSkill={(name) => {
+            setModal(null);
+            setSelectedSkill(name);
+          }}
           onAction={(action) => {
             if (action === 'toggle-view') {
               setView((v) => (v === 'matrix' ? 'list' : 'matrix'));
@@ -915,4 +942,3 @@ export default function App() {
     </>
   );
 }
-

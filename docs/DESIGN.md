@@ -18,8 +18,8 @@ Calm, warm, precise. Complex underneath, simple on the surface. 安静、精致�
 ## How Organon applies them
 
 - **List first, matrix on demand**: opening Organon shows `技能库`, a plain editorial list answering three questions per skill — what it is, what it does, and how many local apps it is enabled in. The `⊞` button switches to the professional `✓` / `–` matrix for batch management. Items installed on a machine but absent from the library and cloud staging columns stay hidden until requested.
-- **Progressive disclosure**: token estimates, SHA-256 hashes, link types, source paths and static audit output live inside `<details>` sections of the skill detail dialog (`技术信息`, `兼容性说明`), never on the list page. Cloud export mirrors are separated from verified local installs and never presented as verified-active apps.
-- **Explicit and reversible**: toggling a switch or a matrix cell only stages intent and raises a single warm notice (`N 项更改待应用`). `预览变更` summarizes changes in plain language with diffs collapsed behind `查看 SKILL.md 差异`; apply backs up before writing and offers one-click `撤销`.
+- **Progressive disclosure**: token estimates, SHA-256 hashes, link types, source paths and static audit output live inside `<details>` sections of the non-modal right skill detail drawer, never on the list page. The drawer only opens on demand (leaving the default screen a clean single column) and closes with `Esc` returning focus to the originating row. Cloud export mirrors are separated from verified local installs and never presented as verified-active apps.
+- **Explicit and reversible**: toggling a switch or a matrix cell only stages intent and raises one quiet bottom floating dock (`N 项待变更`, `放弃`, `预览变更`). `预览变更` summarizes changes in plain language with diffs collapsed behind `查看 SKILL.md 差异`; apply backs up before writing and offers one-click `撤销`.
 - **Never silent capability loss**: exports with incompatible scripts stop before writing any file and ask for explicit confirmation listing each omitted item.
 
 ## Visual tokens

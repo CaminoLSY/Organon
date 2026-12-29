@@ -12,8 +12,9 @@
 
 - **List view is the default home (`技能库`)**: each row shows only the skill name, one-line description and how many local apps have it enabled, separated by hairlines. Warm neutral palette (`#FFFEFA` paper, `#F6F5F0` sidebar, `#A04B31` terracotta accent used only for favorite stars, focus rings and attention notes) with equal care given to dark mode (`#222220` / `#1B1B19`).
 - **Matrix is a professional view (`⊞` toggle)**: clean `✓` and `–` cells for library skills across local targets (plus optional cloud export columns and non-library target items on demand).
-- **Detail dialog on click**: target enable switches, explicit shared-directory notes, collapsible cloud-export staging section (never claimed verified-active), and `<details>` sections for compatibility, context-token estimates and SHA-256 hashes.
-- **Explicit and reversible**: all toggles only stage intent. A warm notice bar offers `预览变更` (plain-language summary with expandable diffs) -> `应用更改` (snapshot-pinned `plan_id`; `409` refreshes the preview rather than auto-applying) -> toast with `撤销`.
+- **Right detail drawer on demand (no permanent third column)**: clicking a row opens a non-modal right drawer so you can click through skills quickly; `Esc` closes it and returns focus to the row. Contains target switches (with small notes only for `待应用` or `与技能库版本不同`), shared-directory notes, collapsible cloud-export staging (never claimed verified-active), and `<details>` sections for compatibility and technical metadata.
+- **Explicit and reversible**: all toggles only stage intent and raise a calm bottom floating dock (`N 项待变更`, `放弃`, `预览变更`). Preview uses plain-language summaries with expandable diffs -> apply with snapshot-pinned `plan_id` (`409` refreshes preview rather than auto-applying) -> toast with `撤销`.
+- **Spatial chrome**: lightweight top bar with sidebar toggle, current section crumb, and quiet `导出` / theme icon buttons; sidebar follows `+ 添加技能` (create), `技能库`, `我的收藏`, `应用与目录` (harness targets & shared directories), `分组` (real collections) and a single identity footer row.
 
 ## Layout
 
@@ -29,7 +30,7 @@ desktop/
     api.ts              unified transport (Tauri IPC + browser fetch, session token handling)
     types.ts            TypeScript JSON shapes mirroring the API contract
     components.tsx      native <dialog> wrapper, Switch, byte formatting, clipboard helper
-    DetailDialog.tsx    skill detail modal (switches, cloud staging, compatibility & tech <details>)
+    DetailDrawer.tsx    non-modal right skill detail drawer (switches, cloud staging, <details>)
     PreviewDialog.tsx   change preview dialog (plain summary, expandable diffs, apply)
     Dialogs.tsx         NewSkill, NewCollection, Export & Git publish, Targets management, Search (Ctrl K)
     icons.tsx           monochrome 1.65px stroke SVG icon set, brand mark, deterministic icon mapping
