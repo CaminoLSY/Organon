@@ -144,7 +144,7 @@ Key flags:
 | `--skills a,b` / `--collection NAME` | Skills to include (explicit list or a saved collection from `.organon/collections.json`). |
 | `--plugin-name NAME` | Kebab-case plugin / bundle name (`plugin_zip`, `marketplace`, `markdown`). |
 | `--marketplace-format` | `claude` (default, cross-compatible with Claude and OpenAI marketplace import) or `codex`. |
-| `--out-dir DIR` | Output directory (must resolve inside launch-time allowed roots; default `.organon/exports/...` under workspace). |
+| `--out-dir DIR` | Output directory (relative paths resolved against current working directory on CLI, then canonicalized and required inside allowed roots; when omitted defaults to `<workspace>/.organon/exports/...`). If target directory is outside workspace/library/home pass `--allow-dir` |
 | `--allow-partial` | Acknowledge capability degradations and write the bundle anyway. Without it, non-empty degradations return `{"needs_confirmation": true, ...}` and write **nothing**. |
 | `--open-import-page` | Open the official import page (`https://claude.ai/plugins` or `https://chatgpt.com/plugins`, fixed constant URLs only) after a successful export. |
 

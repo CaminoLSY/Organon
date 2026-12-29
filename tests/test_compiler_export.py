@@ -120,8 +120,13 @@ def build_workspace(root):
 
 
 def run_cli(workspace, *arguments, timeout=120):
+    args = [str(a) for a in arguments]
+    # Pin workspace root explicitly: on Linux/macOS system temp lives outside $HOME,
+    # so relative out_dir / repo_dir (resolved against cwd) must be allowed via --workspace.
+    if "--workspace" not in args:
+        args.extend(["--workspace", str(workspace)])
     return subprocess.run(
-        [str(BINARY), *map(str, arguments)],
+        [str(BINARY), *args],
         cwd=str(workspace),
         capture_output=True,
         text=True,
