@@ -19,9 +19,10 @@ pub use store::{history, undo};
 use crate::hub_types::{HubContext, TargetSpec};
 use crate::ToolError;
 use serde_json::{json, Map, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 const TOKEN_BUDGET_EST: u64 = 32_000;
 const EST_TOKENS_NOTE: &str =
@@ -194,11 +195,10 @@ fn collect_library_candidates(
     }
 }
 
-/// Scan the library directory recursively up to depth 3 for skill directories
-/// (subdirectories containing `SKILL.md`), ordered by relative POSIX path and
-/// deduplicated by leaf skill name (first relative path wins). Read-only and
-/// tolerant of a missing library.
-pub(crate) fn scan_library(root: &Path) -> Vec<LibrarySkill> {
+/// Ordered, leaf-name-deduplicated library candidates without hashing or reading
+/// file contents (pure directory metadata walk). Order and deduplication match
+/// `scan_library` exactly.
+fn library_candidates_deduped(root: &Path) -> Vec<(String, PathBuf, String)> {
     let mut candidates = Vec::new();
     collect_library_candidates(root, root, 1, &mut candidates);
     candidates.sort_by(|left, right| left.0.cmp(&right.0));
@@ -210,51 +210,200 @@ pub(crate) fn scan_library(root: &Path) -> Vec<LibrarySkill> {
             .map(|name| name.to_string_lossy().into_owned())
             .filter(|name| !name.is_empty())
             .unwrap_or_else(|| dir_name.clone());
-        if !seen_names.insert(leaf_name.clone()) {
-            continue;
+        if seen_names.insert(leaf_name.clone()) {
+            out.push((dir_name, dir, leaf_name));
+        }
+    }
+    out
+}
+
+/// Content-derived facts about one physical skill directory, computed once per
+/// canonical directory within a single operation and shared across library and
+/// target scans. Path- and target-specific fields are never cached.
+pub(crate) struct CachedTreeScan {
+    pub manifest: BTreeMap<String, (String, u64)>,
+    pub tree_sha256: String,
+    pub files_count: usize,
+    pub size_bytes: u64,
+    pub digest_error: Option<String>,
+    pub md_text: Option<String>,
+    pub est_tokens: usize,
+}
+
+/// Per-operation cache for skill tree manifests and static audit findings.
+#[derive(Default)]
+pub(crate) struct TreeScanCache {
+    trees: HashMap<String, Arc<CachedTreeScan>>,
+    audits: HashMap<String, Value>,
+}
+
+fn key_for_canonical(canon: &Path) -> String {
+    let display = links::strip_verbatim_prefix_str(&canon.to_string_lossy());
+    if cfg!(windows) {
+        display.to_lowercase()
+    } else {
+        display
+    }
+}
+
+impl TreeScanCache {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    pub(crate) fn scan_tree(
+        &mut self,
+        dir: &Path,
+        canonical_hint: Option<&Path>,
+    ) -> Arc<CachedTreeScan> {
+        let key = match canonical_hint {
+            Some(canon) => key_for_canonical(canon),
+            None => links::canonical_key(dir),
+        };
+        if let Some(hit) = self.trees.get(&key) {
+            return Arc::clone(hit);
         }
         let md_bytes = fs::read(dir.join("SKILL.md")).ok();
+        let est_tokens = md_bytes.as_ref().map(|b| b.len().div_ceil(4)).unwrap_or(0);
         let md_text = md_bytes
             .as_ref()
             .map(|bytes| String::from_utf8_lossy(bytes).into_owned());
-        let est_tokens = md_bytes.as_ref().map(|b| b.len().div_ceil(4)).unwrap_or(0);
-        let fm = md_text
-            .as_deref()
-            .map(parse_frontmatter_info)
-            .unwrap_or_default();
-        let description = fm.description.unwrap_or_default();
-        let est_desc_tokens = description.len().div_ceil(4);
-        let (tree_sha256, files_count, size_bytes, manifest, digest_error) =
-            match links::skill_tree_manifest(&dir) {
+        let (manifest, tree_sha256, files_count, size_bytes, digest_error) =
+            match links::skill_tree_manifest(dir) {
                 Ok(manifest) => {
                     let (hash, count, size) = links::digest_from_manifest(&manifest);
-                    (hash, count, size, manifest, None)
+                    (manifest, hash, count, size, None)
                 }
                 Err(err) => (
+                    BTreeMap::new(),
                     crate::receipt::sha256_hex(b""),
                     0,
                     0,
-                    BTreeMap::new(),
                     Some(err.message),
                 ),
             };
-        out.push(LibrarySkill {
-            name: leaf_name,
-            dir_name,
-            dir,
-            description,
-            frontmatter_name: fm.name,
+        let entry = Arc::new(CachedTreeScan {
+            manifest,
             tree_sha256,
             files_count,
             size_bytes,
-            est_tokens,
-            est_desc_tokens,
-            skill_md: md_text,
-            manifest,
             digest_error,
+            md_text,
+            est_tokens,
         });
+        self.trees.insert(key, Arc::clone(&entry));
+        entry
     }
-    out
+
+    /// `audit_object` findings are a pure function of the canonical resolved
+    /// directory (its canonical leaf name, files and internal symlink entries),
+    /// so memoizing by that canonical directory key within one operation is exact.
+    pub(crate) fn audit_cached(
+        &mut self,
+        root: &Path,
+        dir_name: &str,
+        digest_error: Option<&String>,
+    ) -> Value {
+        let key = format!(
+            "{}\u{1}{}",
+            links::canonical_key(&root.join(dir_name)),
+            digest_error.map(String::as_str).unwrap_or("")
+        );
+        if let Some(hit) = self.audits.get(&key) {
+            return hit.clone();
+        }
+        let value = audit_object(root, dir_name, digest_error);
+        self.audits.insert(key, value.clone());
+        value
+    }
+}
+
+fn library_skill_from_cached(
+    dir_name: &str,
+    dir: &Path,
+    leaf_name: &str,
+    cached: &CachedTreeScan,
+) -> LibrarySkill {
+    let fm = cached
+        .md_text
+        .as_deref()
+        .map(parse_frontmatter_info)
+        .unwrap_or_default();
+    let description = fm.description.unwrap_or_default();
+    let est_desc_tokens = description.len().div_ceil(4);
+    LibrarySkill {
+        name: leaf_name.to_string(),
+        dir_name: dir_name.to_string(),
+        dir: dir.to_path_buf(),
+        description,
+        frontmatter_name: fm.name,
+        tree_sha256: cached.tree_sha256.clone(),
+        files_count: cached.files_count,
+        size_bytes: cached.size_bytes,
+        est_tokens: cached.est_tokens,
+        est_desc_tokens,
+        skill_md: cached.md_text.clone(),
+        manifest: cached.manifest.clone(),
+        digest_error: cached.digest_error.clone(),
+    }
+}
+
+/// Resolve one library skill for editing by relative `dir_name` (when `query`
+/// contains `/`) or leaf `name`, hashing ONLY the matched skill directory.
+pub(crate) fn find_library_skill_for_edit(
+    root: &Path,
+    query: &str,
+    cache: &mut TreeScanCache,
+) -> Option<LibrarySkill> {
+    let candidates = library_candidates_deduped(root);
+    let found = if query.contains('/') {
+        candidates.iter().find(|(dir_name, _, _)| dir_name == query)
+    } else {
+        candidates
+            .iter()
+            .find(|(_, _, leaf)| leaf == query)
+            .or_else(|| candidates.iter().find(|(dir_name, _, _)| dir_name == query))
+    };
+    found.map(|(dir_name, dir, leaf_name)| {
+        let cached = cache.scan_tree(dir, None);
+        library_skill_from_cached(dir_name, dir, leaf_name, &cached)
+    })
+}
+
+/// Resolve one library skill strictly by leaf skill `name` (first sorted
+/// candidate wins, matching `scan_library` leaf-name deduplication).
+pub(crate) fn find_library_skill_by_leaf(
+    root: &Path,
+    leaf: &str,
+    cache: &mut TreeScanCache,
+) -> Option<LibrarySkill> {
+    let candidates = library_candidates_deduped(root);
+    candidates
+        .iter()
+        .find(|(_, _, leaf_name)| leaf_name == leaf)
+        .map(|(dir_name, dir, leaf_name)| {
+            let cached = cache.scan_tree(dir, None);
+            library_skill_from_cached(dir_name, dir, leaf_name, &cached)
+        })
+}
+
+pub(crate) fn scan_library_with_cache(root: &Path, cache: &mut TreeScanCache) -> Vec<LibrarySkill> {
+    library_candidates_deduped(root)
+        .into_iter()
+        .map(|(dir_name, dir, leaf_name)| {
+            let cached = cache.scan_tree(&dir, None);
+            library_skill_from_cached(&dir_name, &dir, &leaf_name, &cached)
+        })
+        .collect()
+}
+
+/// Scan the library directory recursively up to depth 3 for skill directories
+/// (subdirectories containing `SKILL.md`), ordered by relative POSIX path and
+/// deduplicated by leaf skill name (first relative path wins). Read-only and
+/// tolerant of a missing library.
+#[cfg(test)]
+pub(crate) fn scan_library(root: &Path) -> Vec<LibrarySkill> {
+    scan_library_with_cache(root, &mut TreeScanCache::new())
 }
 
 #[derive(Debug, Clone)]
@@ -305,10 +454,62 @@ pub(crate) fn read_managed(skills_dir: &Path) -> BTreeSet<String> {
     set
 }
 
-/// Scan one target `skills_dir`. Never follows links for the entry itself;
-/// broken links become `broken_link` entries and unreadable directories are
-/// recorded in `read_error` instead of failing.
-pub(crate) fn scan_target_dir(skills_dir: &Path) -> TargetScan {
+fn build_installed_entry(
+    name: &str,
+    path: PathBuf,
+    info: &links::EntryInfo,
+    managed_by_organon: bool,
+    cache: &mut TreeScanCache,
+) -> InstalledSkill {
+    if info.broken {
+        return InstalledSkill {
+            name: name.to_string(),
+            path,
+            entry_kind: "broken_link".to_string(),
+            is_link: true,
+            broken_link: true,
+            tree_sha256: None,
+            est_tokens: 0,
+            source_path: info.raw_link.clone(),
+            canonical_source: None,
+            managed_by_organon,
+            skill_md: None,
+            manifest: BTreeMap::new(),
+        };
+    }
+    let cached = cache.scan_tree(&path, info.canonical.as_deref());
+    let source_path = if info.is_link {
+        info.canonical
+            .as_ref()
+            .map(|c| links::strip_verbatim_prefix_str(&c.to_string_lossy()))
+            .or_else(|| info.raw_link.clone())
+    } else {
+        None
+    };
+    InstalledSkill {
+        name: name.to_string(),
+        path,
+        entry_kind: info.entry_kind.clone(),
+        is_link: info.is_link,
+        broken_link: false,
+        tree_sha256: Some(cached.tree_sha256.clone()),
+        est_tokens: cached.est_tokens,
+        source_path,
+        canonical_source: if info.is_link {
+            info.canonical.clone()
+        } else {
+            None
+        },
+        managed_by_organon,
+        skill_md: cached.md_text.clone(),
+        manifest: cached.manifest.clone(),
+    }
+}
+
+pub(crate) fn scan_target_dir_with_cache(
+    skills_dir: &Path,
+    cache: &mut TreeScanCache,
+) -> TargetScan {
     let canonical = crate::hub_types::canonicalize_lenient(skills_dir)
         .unwrap_or_else(|_| skills_dir.to_path_buf());
     let canonical_display = links::strip_verbatim_prefix_str(&canonical.to_string_lossy());
@@ -371,57 +572,57 @@ pub(crate) fn scan_target_dir(skills_dir: &Path) -> TargetScan {
     for (name, path) in entries {
         let info = links::inspect_entry(&path);
         if info.broken {
-            scan.skills.push(InstalledSkill {
-                name: name.clone(),
+            let managed_flag = scan.managed.contains(&name);
+            scan.skills.push(build_installed_entry(
+                &name,
                 path,
-                entry_kind: "broken_link".to_string(),
-                is_link: true,
-                broken_link: true,
-                tree_sha256: None,
-                est_tokens: 0,
-                source_path: info.raw_link.clone(),
-                canonical_source: None,
-                managed_by_organon: scan.managed.contains(&name),
-                skill_md: None,
-                manifest: BTreeMap::new(),
-            });
+                &info,
+                managed_flag,
+                cache,
+            ));
             continue;
         }
         if !info.is_dir || !has_skill_md(&path) {
             continue;
         }
-        let md_path = path.join("SKILL.md");
-        let md_bytes = fs::read(&md_path).ok();
-        let md_text = md_bytes
-            .as_ref()
-            .map(|bytes| String::from_utf8_lossy(bytes).into_owned());
-        let est_tokens = md_bytes.as_ref().map(|b| b.len().div_ceil(4)).unwrap_or(0);
-        let manifest = links::skill_tree_manifest(&path).unwrap_or_default();
-        let (hash, _, _) = links::digest_from_manifest(&manifest);
-        let source_path = if info.is_link {
-            info.canonical
-                .as_ref()
-                .map(|c| links::strip_verbatim_prefix_str(&c.to_string_lossy()))
-                .or_else(|| info.raw_link.clone())
-        } else {
-            None
-        };
-        scan.skills.push(InstalledSkill {
-            name: name.clone(),
+        let managed_flag = scan.managed.contains(&name);
+        scan.skills.push(build_installed_entry(
+            &name,
             path,
-            entry_kind: info.entry_kind.clone(),
-            is_link: info.is_link,
-            broken_link: false,
-            tree_sha256: Some(hash),
-            est_tokens,
-            source_path,
-            canonical_source: if info.is_link { info.canonical } else { None },
-            managed_by_organon: scan.managed.contains(&name),
-            skill_md: md_text,
-            manifest,
-        });
+            &info,
+            managed_flag,
+            cache,
+        ));
     }
     scan
+}
+
+/// Inspect at most one skill name inside `skills_dir` using the exact filter and
+/// construction rules of `scan_target_dir`, without scanning sibling entries.
+pub(crate) fn inspect_target_entry(
+    skills_dir: &Path,
+    name: &str,
+    cache: &mut TreeScanCache,
+) -> Option<InstalledSkill> {
+    if name.starts_with('.') {
+        return None;
+    }
+    let path = skills_dir.join(name);
+    let info = links::inspect_entry(&path);
+    if !info.exists {
+        return None;
+    }
+    if !info.broken && (!info.is_dir || !has_skill_md(&path)) {
+        return None;
+    }
+    let managed_flag = read_managed(skills_dir).contains(name);
+    Some(build_installed_entry(
+        name,
+        path,
+        &info,
+        managed_flag,
+        cache,
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -595,7 +796,7 @@ pub(crate) fn audit_object(
         findings_json.push(json!({"code": "digest_error", "level": "error", "message": err}));
     }
     let audit_result =
-        crate::skill_audit::audit_with_receipt(root, skill_dir_name).or_else(|err| {
+        crate::skill_audit::audit_findings_only(root, skill_dir_name).or_else(|err| {
             if err.code != "sandbox_violation" {
                 return Err(err);
             }
@@ -610,15 +811,11 @@ pub(crate) fn audit_object(
                 .file_name()
                 .and_then(|name| name.to_str())
                 .ok_or_else(|| err.clone())?;
-            crate::skill_audit::audit_with_receipt(parent, leaf)
+            crate::skill_audit::audit_findings_only(parent, leaf)
         });
     match audit_result {
         Ok(envelope) => {
-            if let Some(array) = envelope
-                .get("result")
-                .and_then(|result| result.get("findings"))
-                .and_then(Value::as_array)
-            {
+            if let Some(array) = envelope.get("findings").and_then(Value::as_array) {
                 for finding in array {
                     let code = finding
                         .get("code")
@@ -727,7 +924,7 @@ fn build_conflicts(library: &[LibrarySkill]) -> Vec<Value> {
             let (left_name, left_tokens) = &token_sets[left];
             let (right_name, right_tokens) = &token_sets[right];
             let intersection = left_tokens.intersection(right_tokens).count();
-            let union = left_tokens.union(right_tokens).count();
+            let union = left_tokens.len() + right_tokens.len() - intersection;
             if union == 0 {
                 continue;
             }
@@ -835,7 +1032,8 @@ fn matrix_cell(
 /// and token estimates. Read-only: never writes and never requires targets to
 /// live inside `allowed_roots`.
 pub fn matrix(ctx: &HubContext) -> Result<Value, ToolError> {
-    let library = scan_library(&ctx.library_dir);
+    let mut cache = TreeScanCache::new();
+    let library = scan_library_with_cache(&ctx.library_dir, &mut cache);
     let lib_map: BTreeMap<String, &LibrarySkill> = library
         .iter()
         .map(|skill| (skill.name.clone(), skill))
@@ -843,7 +1041,7 @@ pub fn matrix(ctx: &HubContext) -> Result<Value, ToolError> {
     let targets = ctx.targets();
     let scans: Vec<TargetScan> = targets
         .iter()
-        .map(|target| scan_target_dir(&target.skills_dir))
+        .map(|target| scan_target_dir_with_cache(&target.skills_dir, &mut cache))
         .collect();
 
     // Shared skills_dir groups (canonical directory aliases, e.g. junction to .agents/skills).
@@ -921,7 +1119,7 @@ pub fn matrix(ctx: &HubContext) -> Result<Value, ToolError> {
     let mut library_json: Vec<Value> = Vec::new();
     let mut static_audit_warnings: usize = 0;
     for skill in &library {
-        let audit = audit_object(
+        let audit = cache.audit_cached(
             &ctx.library_dir,
             &skill.dir_name,
             skill.digest_error.as_ref(),
@@ -1209,21 +1407,23 @@ pub fn skill_detail(ctx: &HubContext, name: &str) -> Result<Value, ToolError> {
     if !links::is_safe_component(name) {
         return Err(ToolError::invalid("invalid skill name"));
     }
-    let library = scan_library(&ctx.library_dir);
-    let lib_skill = library.iter().find(|skill| skill.name == name).cloned();
+    let mut cache = TreeScanCache::new();
+    let lib_skill = find_library_skill_by_leaf(&ctx.library_dir, name, &mut cache);
     let targets = ctx.targets();
-    let scans: Vec<TargetScan> = targets
+    // Only inspect the requested skill entry on each target rather than hashing
+    // every installed skill directory in every harness.
+    let target_canonical_keys: Vec<String> = targets
         .iter()
-        .map(|target| scan_target_dir(&target.skills_dir))
+        .map(|target| links::canonical_key(&target.skills_dir))
+        .collect();
+    let entries_per_target: Vec<Option<InstalledSkill>> = targets
+        .iter()
+        .map(|target| inspect_target_entry(&target.skills_dir, name, &mut cache))
         .collect();
     let mut source_dir: Option<PathBuf> = lib_skill.as_ref().map(|skill| skill.dir.clone());
     if source_dir.is_none() {
-        for scan in &scans {
-            if let Some(entry) = scan
-                .skills
-                .iter()
-                .find(|entry| entry.name == name && !entry.broken_link)
-            {
+        for entry in entries_per_target.iter().flatten() {
+            if !entry.broken_link {
                 source_dir = Some(entry.path.clone());
                 break;
             }
@@ -1232,11 +1432,25 @@ pub fn skill_detail(ctx: &HubContext, name: &str) -> Result<Value, ToolError> {
     let Some(source_dir) = source_dir else {
         return Err(ToolError::not_found(format!("skill not found: {name}")));
     };
-    let manifest = links::skill_tree_manifest(&source_dir).unwrap_or_default();
-    let (tree_sha256, files_count, _size_bytes) = links::digest_from_manifest(&manifest);
-    let md_bytes = fs::read(source_dir.join("SKILL.md")).unwrap_or_default();
-    let md_text = String::from_utf8_lossy(&md_bytes).into_owned();
-    let est_tokens = md_bytes.len().div_ceil(4);
+    let (manifest, tree_sha256, files_count, est_tokens, md_text) = match &lib_skill {
+        Some(lib) => (
+            lib.manifest.clone(),
+            lib.tree_sha256.clone(),
+            lib.files_count,
+            lib.est_tokens,
+            lib.skill_md.clone().unwrap_or_default(),
+        ),
+        None => {
+            let cached = cache.scan_tree(&source_dir, None);
+            (
+                cached.manifest.clone(),
+                cached.tree_sha256.clone(),
+                cached.files_count,
+                cached.est_tokens,
+                cached.md_text.clone().unwrap_or_default(),
+            )
+        }
+    };
     let frontmatter = parse_frontmatter_info(&md_text);
     let description = frontmatter.description.unwrap_or_default();
     let scripts: Vec<String> = manifest
@@ -1265,15 +1479,12 @@ pub fn skill_detail(ctx: &HubContext, name: &str) -> Result<Value, ToolError> {
 
     // Shared directory groups + shared link source for this skill.
     let mut groups: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-    for (index, scan) in scans.iter().enumerate() {
-        groups
-            .entry(scan.canonical_key.clone())
-            .or_default()
-            .push(index);
+    for (index, key) in target_canonical_keys.iter().enumerate() {
+        groups.entry(key.clone()).or_default().push(index);
     }
-    let mut shared_with: Vec<Vec<String>> = vec![Vec::new(); scans.len()];
-    for (index, scan) in scans.iter().enumerate() {
-        let members = &groups[&scan.canonical_key];
+    let mut shared_with: Vec<Vec<String>> = vec![Vec::new(); targets.len()];
+    for (index, key) in target_canonical_keys.iter().enumerate() {
+        let members = &groups[key];
         if members.len() >= 2 {
             shared_with[index] = members
                 .iter()
@@ -1283,11 +1494,10 @@ pub fn skill_detail(ctx: &HubContext, name: &str) -> Result<Value, ToolError> {
         }
     }
     let mut source_groups: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-    for (index, scan) in scans.iter().enumerate() {
-        if let Some(entry) = scan
-            .skills
-            .iter()
-            .find(|entry| entry.name == name && entry.is_link && !entry.broken_link)
+    for (index, entry_opt) in entries_per_target.iter().enumerate() {
+        if let Some(entry) = entry_opt
+            .as_ref()
+            .filter(|entry| entry.is_link && !entry.broken_link)
         {
             if let Some(canonical) = &entry.canonical_source {
                 let display = links::strip_verbatim_prefix_str(&canonical.to_string_lossy());
@@ -1300,7 +1510,7 @@ pub fn skill_detail(ctx: &HubContext, name: &str) -> Result<Value, ToolError> {
             }
         }
     }
-    let mut source_shared: Vec<Vec<String>> = vec![Vec::new(); scans.len()];
+    let mut source_shared: Vec<Vec<String>> = vec![Vec::new(); targets.len()];
     for members in source_groups.values() {
         if members.len() < 2 {
             continue;
@@ -1308,7 +1518,7 @@ pub fn skill_detail(ctx: &HubContext, name: &str) -> Result<Value, ToolError> {
         for &index in members {
             let others: BTreeSet<String> = members
                 .iter()
-                .filter(|&&other| scans[other].canonical_key != scans[index].canonical_key)
+                .filter(|&&other| target_canonical_keys[other] != target_canonical_keys[index])
                 .map(|&other| targets[other].id.clone())
                 .collect();
             source_shared[index] = others.into_iter().collect();
@@ -1317,8 +1527,7 @@ pub fn skill_detail(ctx: &HubContext, name: &str) -> Result<Value, ToolError> {
 
     let mut target_infos: Vec<Value> = Vec::new();
     for (index, target) in targets.iter().enumerate() {
-        let scan = &scans[index];
-        let entry = scan.skills.iter().find(|entry| entry.name == name);
+        let entry = entries_per_target[index].as_ref();
         let (status, state_label, entry_kind, source_path): (&str, &str, Value, Value) = match entry
         {
             None => ("missing", "Not installed", Value::Null, Value::Null),
@@ -1396,10 +1605,10 @@ pub fn skill_detail(ctx: &HubContext, name: &str) -> Result<Value, ToolError> {
         None => {
             let mut value = json!({"status": "ok", "errors": 0, "warnings": 0, "findings": []});
             for (index, target) in targets.iter().enumerate() {
-                let has_entry = scans[index]
-                    .skills
-                    .iter()
-                    .any(|entry| entry.name == name && !entry.broken_link);
+                let has_entry = entries_per_target[index]
+                    .as_ref()
+                    .map(|entry| entry.name == name && !entry.broken_link)
+                    .unwrap_or(false);
                 if has_entry && target.skills_dir.is_dir() {
                     value = audit_object(&target.skills_dir, name, None);
                     break;
@@ -1452,8 +1661,10 @@ fn validate_collection_name(name: &str) -> Result<String, ToolError> {
 }
 
 fn default_collections(ctx: &HubContext) -> Vec<Value> {
-    let library = scan_library(&ctx.library_dir);
-    let all: Vec<String> = library.iter().map(|skill| skill.name.clone()).collect();
+    let all: Vec<String> = library_candidates_deduped(&ctx.library_dir)
+        .into_iter()
+        .map(|(_, _, leaf_name)| leaf_name)
+        .collect();
     let mut list = vec![json!({
         "name": "Full Library",
         "description": "All skills in the library",

@@ -3,6 +3,7 @@ import { apiCall, errorCode, errorMessage, errorStatus } from './api';
 import { Modal, copyText } from './components';
 import { Icon } from './icons';
 import { MarkdownPreview } from './markdown';
+import { HelpDot } from './visuals';
 import type {
   AuditInfo,
   MatrixResponse,
@@ -353,6 +354,7 @@ export const EditorPage = forwardRef<EditorHandle, Props>(function EditorPage(
   const activeText = activePath === 'SKILL.md' ? draftBody : fileDrafts[activePath] ?? '';
   const lineCount = activeText ? activeText.split('\n').length : 0;
   const charCount = activeText.length;
+  const descToks = Math.ceil(new TextEncoder().encode(draftDesc).length / 4);
   const isMarkdown = activePath === 'SKILL.md' || activePath.toLowerCase().endsWith('.md');
   const nonEditableActive = activePath !== 'SKILL.md' && !(activePath in fileDrafts);
 
@@ -364,12 +366,10 @@ export const EditorPage = forwardRef<EditorHandle, Props>(function EditorPage(
             ← 返回
           </button>
           <div>
-            <h2 className="editor-title">
-              {alias || skillName}
-              {dirty ? <span className="dirty-dot" aria-label="有未保存更改"> •</span> : null}
-            </h2>
-            <small className="muted mono editor-id">
-              {skillName} · {dirty ? '有未保存修改' : lastSavedAt ? '已保存' : '已载入技能库版本'}
+            <h2 className="editor-title">{alias || skillName}</h2>
+            <small className="muted editor-id">
+              <span className={`save-dot${dirty ? ' dirty' : ''}`} aria-hidden="true" />
+              <span className="mono">{skillName}</span> · {dirty ? '未保存' : lastSavedAt ? '已保存' : '已载入'}
             </small>
           </div>
         </div>
@@ -412,8 +412,8 @@ export const EditorPage = forwardRef<EditorHandle, Props>(function EditorPage(
 
       {staleConflict ? (
         <div className="message" role="alert">
-          <strong>磁盘上的技能在你编辑期间被其他程序修改过。</strong>
-          <p style={{ marginTop: 6 }}>为避免覆盖对方的新改动，这次没有写入。你可以先复制自己的草稿备份，再载入最新版本。</p>
+          <strong>技能在你编辑期间被其他程序修改，本次未覆盖。</strong>
+          <p style={{ marginTop: 6 }}>可先复制草稿留底，或载入磁盘最新版本。</p>
           <div className="group" style={{ marginTop: 10, gap: 10 }}>
             <button type="button" className="secondary-btn" onClick={copyDraft}>
               复制我的草稿
@@ -429,7 +429,7 @@ export const EditorPage = forwardRef<EditorHandle, Props>(function EditorPage(
 
       {showSyncPrompt ? (
         <div className="sync-bar">
-          <span>已保存到技能库。还有 {outdatedTargets.length} 个应用里的副本停留在旧版本。</span>
+          <span>已保存 · {outdatedTargets.length} 个应用还是旧副本</span>
           <div className="group">
             <button type="button" className="link-btn muted-link" onClick={() => setSyncDismissedSnapshot(snapshot)}>
               稍后
@@ -526,23 +526,31 @@ export const EditorPage = forwardRef<EditorHandle, Props>(function EditorPage(
 
       {activePath === 'SKILL.md' ? (
         <div className="prop-block">
-          <label className="prop-label" htmlFor="skill-desc-input">
-            用途说明（模型靠它判断何时触发）
-          </label>
+          <div className="prop-label-row">
+            <span className="prop-label-left">
+              <label className="prop-label" htmlFor="skill-desc-input">
+                用途说明
+              </label>
+              <HelpDot text="模型主要靠这段话判断什么时候调用技能。写清具体任务、输入内容和使用场景，比写“全能助手”更容易被准确触发。" />
+            </span>
+            <span
+              className="tok-chip"
+              title="常驻触发描述长度：每次会话都会占用上下文（UTF-8 字节 ÷ 4 粗略估算，正文调用后才加载）"
+            >
+              约 {descToks} tokens
+            </span>
+          </div>
           <textarea
             id="skill-desc-input"
             className="field desc-area"
             rows={2}
             value={draftDesc}
             onChange={(e) => setDraftDesc(e.target.value.replace(/[\r\n]+/g, ' '))}
-            placeholder="例如：当用户要求审查论文论证、检查实验设计或评估证据质量时使用。"
+            placeholder="例如：当用户要求审查代码改动、检查边界条件或梳理失败原因时使用。"
           />
-          <p className="muted prop-hint">
-            写清具体任务、输入和使用场景，比写“一个有帮助的助手”更容易被准确触发。名称与目录名保持{' '}
-            <code>{skillName}</code> 不变，避免挂载链接失效。
-          </p>
+          <p className="muted prop-hint">写清：做什么任务、给什么输入、什么时候用</p>
           <div className="alias-row">
-            <span className="muted">本机显示名称</span>
+            <span className="muted">本机显示名</span>
             <input
               className="alias-inline-input"
               value={alias}
@@ -550,15 +558,16 @@ export const EditorPage = forwardRef<EditorHandle, Props>(function EditorPage(
               aria-label="本机显示名称"
               onChange={(e) => onAliasChange(e.target.value)}
             />
-            <span className="muted alias-hint">只影响本机界面显示，不改上游技能</span>
+            <span className="lock-chip" title={`目录与技能标识固定为 ${skillName}，避免挂载链接失效`}>
+              <Icon name="lock" />
+              目录名固定
+            </span>
           </div>
         </div>
       ) : null}
 
       {nonEditableActive ? (
-        <div className="empty">
-          二进制或只读资源文件（不可在文本编辑器中修改），保存其他编辑时它会原样保留。
-        </div>
+        <div className="empty">只读资源文件，编辑其他内容时会原样保留。</div>
       ) : (
         <>
           {mode !== 'preview' && (activePath === 'SKILL.md' || activePath.toLowerCase().endsWith('.md')) ? (
@@ -570,7 +579,9 @@ export const EditorPage = forwardRef<EditorHandle, Props>(function EditorPage(
               <button type="button" onClick={() => applyWrap('`', '`', '代码')}>行内代码</button>
               <button type="button" onClick={() => applyWrap('```\n', '\n```\n', 'code')}>代码块</button>
               <button type="button" onClick={() => applyWrap('[', '](references/guide.md)', '链接文字')}>链接</button>
-              <span className="toolbar-hint muted">选中文字后点按钮；Ctrl S 保存</span>
+              <span className="toolbar-hint muted" title="选中文字后点击左侧按钮添加格式">
+                <kbd className="kbd-inline">Ctrl</kbd> <kbd className="kbd-inline">S</kbd> 保存
+              </span>
             </div>
           ) : null}
 
@@ -634,9 +645,7 @@ function NewFileModal({ onClose, onCreate }: { onClose: () => void; onCreate: (r
 
   return (
     <Modal title="在技能包内新建文件" onClose={onClose}>
-      <p className="dialog-desc">
-        放在技能文件夹内部（例如 <code>references/</code> 或 <code>scripts/</code> 下），保存后写入磁盘并一并打包导出。
-      </p>
+      <p className="dialog-desc">放在技能文件夹内（如 <code>references/</code> 下），保存后随包一起导出。</p>
       <label className="field-label" htmlFor="new-file-rel">
         相对路径
       </label>

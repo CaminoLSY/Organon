@@ -22,6 +22,16 @@ Calm, warm, precise. Complex underneath, simple on the surface. 安静、精致�
 - **Risk-proportional action, always reversible**: single-switch toggles inside an app page or detail drawer are immediate and reversible (apply through a backup transaction and show one-click `撤销`), never silently touching unrelated skills (`add_skills`/`remove_skills` only). Matrix batch edits stage into one quiet bottom floating dock (`预览变更` -> apply). Overwriting drifted content (`update_skills`), batch changes and external publish always preview/confirm first.
 - **Never silent capability loss**: exports with incompatible scripts stop before writing any file and ask for explicit confirmation listing each omitted item.
 
+## Visual grammar vs. prose (the Claude minimalism tradeoff)
+
+Fewer words must never mean hidden meaning. Avoid the failure mode of ultra-minimal interfaces where mystery icons, bare status dots and hover-only affordances force newcomers to guess:
+
+- **Short words anchor meaning; graphics carry relationships and proportions.** Replace multi-sentence explanations with a drawn diagram (`Claude Code ⇄ .agents → 同一目录`), a stacked coverage bar (`████████░░ 10/14`), a status glyph with corner marks, or an inline diffstat bar (`+8 ▮▮▯ −2`) — anchored by plain Chinese labels of 2–5 characters (`应用开关`, `版本不同`, `兼容性`, `本地暂存`).
+- **Say labels once, not on every row.** Never repeat instructions like `上传后需在网页端确认` on every cloud row or explain the user's own psychology (`普通用户最常想的是…` — meta-commentary is banned). Put scope/caveats in one small section label + `?` tooltip, or in one quiet column legend (`MatrixLegend`).
+- **Three redundant channels for status (shape + color + word).** Compatibility and matrix states combine shape (filled ink dot = available, terracotta dot = partial/drift attention, hollow ring = text-only/unavailable) with short words (`可用` / `部分` / `仅文字`) so color alone never carries meaning.
+- **`?` is the universal lifeline for ordinary users.** Every place where explanation was trimmed leaves a small keyboard-focusable `HelpDot` (`?`) with a plain-Chinese sentence tooltip on hover/focus, plus native `title` sentences on dense matrix cells and list count badges. Power users get near-wordless calm; curious or new users always have a one-hover explanation without opening a manual.
+- **Self-reading matrix.** Matrix cells distinguish in-sync (`✓`), version-differs (`✓` + terracotta dot), link/shared mount (`✓` + tiny chain corner mark), uninstalled (`–`), and staged edits (ring + `+`/`−` corner badge) — with a single-line visual legend above the grid and a full plain-language sentence in each cell's `title`.
+
 ## Skill Studio editor principles
 
 - **Writing is first-class, not an afterthought**: editing a skill opens a dedicated full-page workspace (`← 返回` guarded by unsaved-draft protection), not a tiny modal. Users edit the skill's trigger description (with plain guidance that models choose skills from `description`) and Markdown body or reference/script text files via package file tabs.

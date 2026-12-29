@@ -5,14 +5,17 @@
 //! follow symlinked files, and full pre-save backups in `<backups>/skill-edits/`.
 
 use crate::hub_types::{atomic_write_bytes, canonicalize_lenient, HubContext};
-use crate::receipt::sha256_file_hex;
+use crate::receipt::sha256_hex;
 use crate::ToolError;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::{audit_object, has_skill_md, links, matrix, scan_library, LibrarySkill};
+use super::{
+    audit_object, find_library_skill_by_leaf, find_library_skill_for_edit, has_skill_md, links,
+    matrix, LibrarySkill, TreeScanCache,
+};
 
 const MAX_FILE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_PREVIEW_BYTES: u64 = 512 * 1024;
@@ -125,24 +128,12 @@ fn resolve_library_skill(ctx: &HubContext, req: &Value) -> Result<LibrarySkill, 
     {
         return Err(ToolError::invalid("skill 'name' is not a valid skill name"));
     }
-    let library = scan_library(&ctx.library_dir);
-    let found = if name.contains('/') {
-        library.iter().find(|skill| skill.dir_name == name)
-    } else {
-        library
-            .iter()
-            .find(|skill| skill.name == name)
-            .or_else(|| library.iter().find(|skill| skill.dir_name == name))
-    };
-    found
-        .cloned()
+    find_library_skill_for_edit(&ctx.library_dir, name, &mut TreeScanCache::new())
         .ok_or_else(|| ToolError::not_found("skill not found in library"))
 }
 
 fn find_library_skill_by_name(ctx: &HubContext, skill_name: &str) -> Option<LibrarySkill> {
-    scan_library(&ctx.library_dir)
-        .into_iter()
-        .find(|skill| skill.name == skill_name)
+    find_library_skill_by_leaf(&ctx.library_dir, skill_name, &mut TreeScanCache::new())
 }
 
 fn canonical_skill_dir(lib: &LibrarySkill) -> Result<PathBuf, ToolError> {
@@ -430,21 +421,27 @@ fn copy_backup(skill_dir: &Path, backup_skill_dir: &Path) -> Result<String, Tool
 // Package reading
 // ---------------------------------------------------------------------------
 
-fn package_file_entry(path: &Path, rel: &str, size_bytes: u64) -> Result<Value, ToolError> {
-    let sha256 = sha256_file_hex(path)?;
+fn package_file_entry_from_manifest(
+    path: &Path,
+    rel: &str,
+    sha256: &str,
+    size_bytes: u64,
+    preloaded_md: Option<&[u8]>,
+) -> Value {
     if rel == "SKILL.md" {
-        let bytes = fs::read(path)
-            .map_err(|err| ToolError::io(format!("cannot read SKILL.md: {}", err.kind())))?;
+        let bytes = preloaded_md
+            .map(<[u8]>::to_vec)
+            .unwrap_or_else(|| fs::read(path).unwrap_or_default());
         let text = String::from_utf8_lossy(&bytes).into_owned();
-        return Ok(json!({
+        return json!({
             "path": rel,
-            "size_bytes": size_bytes,
+            "size_bytes": bytes.len() as u64,
             "sha256": sha256,
             "kind": "skill_md",
             "editable": true,
             "text": text,
             "binary": false,
-        }));
+        });
     }
     let text: Option<String> = if size_bytes <= MAX_PREVIEW_BYTES {
         fs::read(path).ok().and_then(|bytes| {
@@ -464,7 +461,7 @@ fn package_file_entry(path: &Path, rel: &str, size_bytes: u64) -> Result<Value, 
                 .map(|(_, ext)| ext.to_ascii_lowercase())
                 .unwrap_or_default();
             let editable = ALLOWED_EXTS.contains(&ext.as_str());
-            Ok(json!({
+            json!({
                 "path": rel,
                 "size_bytes": size_bytes,
                 "sha256": sha256,
@@ -472,9 +469,9 @@ fn package_file_entry(path: &Path, rel: &str, size_bytes: u64) -> Result<Value, 
                 "editable": editable,
                 "text": content,
                 "binary": false,
-            }))
+            })
         }
-        None => Ok(json!({
+        None => json!({
             "path": rel,
             "size_bytes": size_bytes,
             "sha256": sha256,
@@ -482,45 +479,8 @@ fn package_file_entry(path: &Path, rel: &str, size_bytes: u64) -> Result<Value, 
             "editable": false,
             "text": Value::Null,
             "binary": true,
-        })),
+        }),
     }
-}
-
-fn collect_package_files(dir: &Path, base: &Path, out: &mut Vec<Value>) -> Result<(), ToolError> {
-    let iter = fs::read_dir(dir)
-        .map_err(|err| ToolError::io(format!("unable to read skill directory: {}", err.kind())))?;
-    let mut entries: Vec<(String, PathBuf)> = Vec::new();
-    for entry in iter {
-        let entry = entry
-            .map_err(|err| ToolError::io(format!("unable to read skill entry: {}", err.kind())))?;
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if links::should_ignore_name(&name) {
-            continue;
-        }
-        entries.push((name, entry.path()));
-    }
-    entries.sort_by(|left, right| left.0.cmp(&right.0));
-    for (_, path) in entries {
-        let meta = fs::symlink_metadata(&path).map_err(|err| {
-            ToolError::io(format!("unable to inspect skill entry: {}", err.kind()))
-        })?;
-        if meta.file_type().is_symlink() {
-            continue;
-        }
-        if meta.is_dir() {
-            collect_package_files(&path, base, out)?;
-        } else if meta.is_file() {
-            let rel = path
-                .strip_prefix(base)
-                .unwrap_or(&path)
-                .components()
-                .map(|component| component.as_os_str().to_string_lossy().into_owned())
-                .collect::<Vec<_>>()
-                .join("/");
-            out.push(package_file_entry(&path, &rel, meta.len())?);
-        }
-    }
-    Ok(())
 }
 
 fn read_package_inner(ctx: &HubContext, lib: &LibrarySkill) -> Result<Value, ToolError> {
@@ -534,19 +494,38 @@ fn read_package_inner(ctx: &HubContext, lib: &LibrarySkill) -> Result<Value, Too
         .description
         .unwrap_or_default();
     let est_desc_tokens = description.len().div_ceil(4);
-    let snapshot = links::skill_tree_digest(&skill_dir)?.0;
 
-    let mut files = Vec::new();
-    collect_package_files(&skill_dir, &skill_dir, &mut files)?;
+    // One tree manifest pass yields both the tree digest and every file's
+    // sha256/size; binary files never need to be read a second time.
+    let manifest = links::skill_tree_manifest(&skill_dir)?;
+    let (snapshot, _, _) = links::digest_from_manifest(&manifest);
+    let mut files = Vec::with_capacity(manifest.len());
+    for (rel, (sha, size)) in &manifest {
+        files.push(package_file_entry_from_manifest(
+            &skill_dir.join(rel),
+            rel,
+            sha,
+            *size,
+            if rel == "SKILL.md" {
+                Some(md_bytes.as_slice())
+            } else {
+                None
+            },
+        ));
+    }
     if !files
         .iter()
         .any(|item| item.get("path").and_then(Value::as_str) == Some("SKILL.md"))
     {
-        files.push(package_file_entry(
-            &skill_dir.join("SKILL.md"),
-            "SKILL.md",
-            md_bytes.len() as u64,
-        )?);
+        files.push(json!({
+            "path": "SKILL.md",
+            "size_bytes": md_bytes.len() as u64,
+            "sha256": sha256_hex(&md_bytes),
+            "kind": "skill_md",
+            "editable": true,
+            "text": md_text,
+            "binary": false,
+        }));
     }
     files.sort_by(|left, right| {
         left.get("path")
@@ -920,8 +899,8 @@ pub fn save_package(ctx: &HubContext, req: &Value) -> Result<Value, ToolError> {
         ));
     }
 
-    let new_snapshot = links::skill_tree_digest(&skill_dir)?.0;
     let new_manifest = links::skill_tree_manifest(&skill_dir).unwrap_or_default();
+    let (new_snapshot, _, _) = links::digest_from_manifest(&new_manifest);
     let files_changed = count_manifest_changes(&old_manifest, &new_manifest);
 
     // 7. Record journal entry (relative backup path only, never absolute paths).
@@ -1156,8 +1135,8 @@ pub fn restore_backup(ctx: &HubContext, req: &Value) -> Result<Value, ToolError>
 
     let untracked_dir = pre_restore_untracked_dir(ctx, &leaf);
     restore_dir_exact(&skill_dir, &backup_dir, &untracked_dir)?;
-    let post_hash = links::skill_tree_digest(&skill_dir)?.0;
     let post_manifest = links::skill_tree_manifest(&skill_dir).unwrap_or_default();
+    let (post_hash, _, _) = links::digest_from_manifest(&post_manifest);
     let files_changed = count_manifest_changes(&pre_manifest, &post_manifest);
     update_journal_entry_after(ctx, &pre_backup_id, &post_hash, files_changed)?;
 

@@ -32,6 +32,7 @@ desktop/
     App.tsx             shell state, sections, favorites, pure toggles + batch staging, shortcuts, unsaved guard
     model.ts            storage-group union-find, scoped filtering/sorting, local aliases, UiPrefs persistence
     markdown.tsx        safe offline Markdown -> React element renderer (no dangerouslySetInnerHTML)
+    visuals.tsx         visual grammar: HelpDot tooltips, CoverageBar, ShareDiagram, EnvPills, matrix glyphs & legend, DiffStat
     EditorPage.tsx      full-page Skill Studio editor (tabs, toolbar, split/preview, Ctrl+S, 409 conflict UI)
     SettingsDialog.tsx  settings center with search, theme mode, developer details, shortcuts & MCP config
     HistoryDialogs.tsx  Recent-changes history dialog (undo transactions) & per-skill version-backup dialog
@@ -42,7 +43,7 @@ desktop/
     PreviewDialog.tsx   change preview dialog (plain summary, expandable diffs, apply)
     Dialogs.tsx         AddSkill (create/import), NewCollection, Export & Git publish, Targets, Search (Ctrl K)
     icons.tsx           monochrome 1.65px stroke SVG icon set, brand mark, deterministic icon mapping
-    styles.css          calm token-based CSS system (~26 KB, light + dark + system theme, responsive breakpoints)
+    styles.css          calm token-based CSS system (~36 KB, light + dark + system theme, responsive breakpoints)
   src-tauri/
     Cargo.toml          organon-desktop crate (lib + bin), depends on ../../rust
     Cargo.lock          committed lockfile for reproducible desktop builds

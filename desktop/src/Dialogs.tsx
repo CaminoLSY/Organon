@@ -78,9 +78,9 @@ export function NewSkillDialog({
       <form onSubmit={submit}>
         {mode === 'create' ? (
           <>
-            <p className="dialog-desc">在你的技能库文件夹中新建标准技能目录（含 SKILL.md 与 LICENSE），创建后直接进入编辑器编写内容。</p>
+            <p className="dialog-desc">在技能库中新建标准目录，完成后直接进入编辑器。</p>
             <label className="field-label" htmlFor="new-skill-name">
-              技能名称（稳定标识）
+              技能名称（英文标识）
             </label>
             <input
               id="new-skill-name"
@@ -115,9 +115,7 @@ export function NewSkillDialog({
           </>
         ) : (
           <>
-            <p className="dialog-desc">
-              把电脑上一个已有的技能文件夹复制进当前技能库（复制后原文件夹保持不变）。文件夹内需包含 SKILL.md。
-            </p>
+            <p className="dialog-desc">复制现有文件夹进技能库，原文件夹保持不变（需含 SKILL.md）。</p>
             <label className="field-label" htmlFor="import-source-dir">
               本地技能文件夹路径
             </label>

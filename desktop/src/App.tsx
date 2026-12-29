@@ -13,6 +13,7 @@ import { HistoryDialog, VersionsDialog } from './HistoryDialogs';
 import { PreviewDialog } from './PreviewDialog';
 import { SettingsDialog } from './SettingsDialog';
 import { Modal, Switch } from './components';
+import { CellContent, cellTooltipText, CoverageBar, HelpDot, MatrixLegend } from './visuals';
 import { BrandMark, Icon, skillIcon } from './icons';
 import {
   baseEnabledInGroup,
@@ -214,14 +215,19 @@ export default function App() {
   }, [modal, mobileOpen, selectedSkill, editingSkill, closeDetail]);
 
   const storageGroups = useMemo(() => buildStorageGroups(matrix), [matrix]);
+  const rowByName = useMemo(() => {
+    const m = new Map<string, MatrixResponse['matrix_rows'][number]>();
+    if (matrix) for (const r of matrix.matrix_rows) m.set(r.name, r);
+    return m;
+  }, [matrix]);
 
   const baseOn = useCallback(
     (targetId: string, skillName: string): boolean => {
       if (!matrix) return false;
-      const row = matrix.matrix_rows.find((r) => r.name === skillName);
+      const row = rowByName.get(skillName);
       return cellMounted(row?.per_target[targetId]);
     },
-    [matrix],
+    [matrix, rowByName],
   );
 
   const isOn = useCallback(
@@ -844,16 +850,15 @@ export default function App() {
                   添加应用
                 </button>
               </header>
-              <p className="hint page-intro">
-                普通用户最常想的是「给某个应用加上或关掉一个技能」。进入某个应用即可看到明确属于它的开关。
-              </p>
-              <section aria-label="本机应用列表" style={{ marginTop: 12 }}>
+              <section aria-label="本机应用列表" style={{ marginTop: 14 }}>
                 {storageGroups.map((g) => {
                   const enabledN = libraryNames.filter((n) => baseEnabledInGroup(matrix, g, n)).length;
-                  const driftN = libraryNames.filter((n) => matrix.matrix_rows.find((r) => r.name === n)?.per_target[g.repId]?.status === 'drifted').length;
+                  const driftN = libraryNames.filter(
+                    (n) => rowByName.get(n)?.per_target[g.repId]?.status === 'drifted',
+                  ).length;
                   return (
                     <div
-                      className="row"
+                      className="row app-overview-row"
                       key={g.key}
                       data-app={g.repId}
                       onClick={() => jump(`app:${g.repId}`)}
@@ -867,15 +872,28 @@ export default function App() {
                           jump(`app:${g.repId}`);
                         }}
                       >
-                        <b>{g.label}</b>
-                        <small>
-                          已启用 {enabledN} 个技能
-                          {g.sharedNote ? ` · ${g.sharedNote}` : ''}
-                          {driftN > 0 ? ` · ${driftN} 项版本与库不同` : ''}
-                        </small>
+                        <b>
+                          {g.label}
+                          {g.subLabels.length > 0 ? (
+                            <span
+                              className="share-tag"
+                              title={`与 ${g.subLabels.join('、')} 共用同一技能目录，开关只写一次`}
+                            >
+                              <Icon name="link" />
+                              共用 {g.subLabels.join('、')}
+                            </span>
+                          ) : null}
+                        </b>
                       </button>
-                      <span className="count">
-                        管理
+                      <span className="app-cov-block">
+                        <CoverageBar total={libraryNames.length} on={enabledN} drift={driftN} />
+                        {driftN > 0 ? (
+                          <span className="app-status-line warn">{driftN} 个版本不同</span>
+                        ) : (
+                          <span className="app-status-line">与库一致</span>
+                        )}
+                      </span>
+                      <span className="count" title={`管理 ${g.label}`} aria-label={`管理 ${g.label}`}>
                         <Icon name="next" />
                       </span>
                     </div>
@@ -885,11 +903,19 @@ export default function App() {
 
               {matrix.targets.some((t) => t.cloud) ? (
                 <>
-                  <h3 className="apps-subhead">云端导出（暂存目录，不代表网页端已生效）</h3>
+                  <h3 className="apps-subhead">
+                    云端上传包
+                    <HelpDot text="只写入本地暂存目录，需手动上传到 Claude.ai 或 ChatGPT 后才生效；不计入本机已启用数。" />
+                  </h3>
                   {matrix.targets
                     .filter((t) => t.cloud)
                     .map((t) => (
-                      <div className="row" key={t.id} data-app={t.id} onClick={() => jump(`app:${t.id}`)}>
+                      <div
+                        className="row app-overview-row"
+                        key={t.id}
+                        data-app={t.id}
+                        onClick={() => jump(`app:${t.id}`)}
+                      >
                         <Icon name="export" className="sk" />
                         <button
                           type="button"
@@ -900,10 +926,11 @@ export default function App() {
                           }}
                         >
                           <b>{t.label}</b>
-                          <small>已暂存 {t.mounted_count} 个导出 · 上传后需在网页端确认</small>
                         </button>
-                        <span className="count">
-                          查看
+                        <span className="app-cov-block">
+                          <span className="app-status-line">已暂存 {t.mounted_count}</span>
+                        </span>
+                        <span className="count" title={`查看 ${t.label}`}>
                           <Icon name="next" />
                         </span>
                       </div>
@@ -915,85 +942,126 @@ export default function App() {
             <>
               <div className="group" style={{ marginBottom: 10 }}>
                 <button type="button" className="link-btn" onClick={() => jump('apps')}>
-                  ← 返回应用列表
+                  ← 返回应用
                 </button>
               </div>
-              <header className="topbar">
-                <h1>
-                  {activeAppLabel}
-                  <small>
-                    {libraryNames.filter((n) => baseOn(activeAppTargetId, n)).length} / {libraryNames.length}
-                  </small>
-                </h1>
-              </header>
-              <p className="hint page-intro">
-                {cloudTargetForAppId
-                  ? '这里是云端导出暂存目录。开关只写入本地暂存副本（自动备份可撤销），不会自动上传到网页应用。'
-                  : `${groupForAppId?.sharedNote ? `${groupForAppId.sharedNote}，这里的开关同时影响共用它的应用。` : ''}开关直接生效并自动备份；停用只解除这里的挂载（原件移入本地备份可恢复，链接源文件不受影响）。`}
-              </p>
-              <div className="tools">
-                <div className="group">
-                  {['全部', '已启用', '未启用'].map((label, i) => (
-                    <button
-                      type="button"
-                      key={label}
-                      className={`tab${appTab === i ? ' sel' : ''}`}
-                      onClick={() => setAppTab(i)}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-                <input
-                  className="inline-search"
-                  value={searchText}
-                  onChange={(e) => setSearchText(e.target.value)}
-                  placeholder="搜索"
-                  aria-label="应用内搜索技能"
-                />
-              </div>
-              <section aria-label={`${activeAppLabel} 技能开关`}>
-                {appSkillNames.map((name) => {
-                  const on = isOn(activeAppTargetId, name);
-                  const cell = matrix.matrix_rows.find((r) => r.name === name)?.per_target[activeAppTargetId];
-                  return (
-                    <div className="row app-switch-row" key={name} data-skill={name}>
-                      <Icon name={skillIcon(name)} className="sk" />
-                      <button type="button" className="desc" onClick={() => setSelectedSkill(name)}>
-                        <b title={name}>{displayNameOf(name)}</b>
-                        <small>{rowDescription(name)}</small>
-                      </button>
-                      {cell?.status === 'drifted' ? <span className="row-note muted">与库版本不同</span> : null}
-                      <Switch checked={on} label={displayNameOf(name)} onChange={() => void handleSingleToggle(activeAppTargetId, name)} />
-                      <button
-                        type="button"
-                        className="icon row-edit-btn always-visible"
-                        aria-label={`编辑 ${name}`}
-                        title="编辑技能内容"
-                        onClick={() => openEditor(name)}
-                      >
-                        <Icon name="pen" />
-                      </button>
-                    </div>
-                  );
-                })}
-              </section>
-              {nonLibraryOnApp.length > 0 ? (
-                <details style={{ marginTop: 20 }}>
-                  <summary>仅安装在此应用、未加入技能库的 {nonLibraryOnApp.length} 项</summary>
-                  <p className="muted detail-small-note">关闭只解除它们在该应用目录中的存在（移入本地备份），不会影响其他目录。</p>
-                  {nonLibraryOnApp.map((name) => (
-                    <div className="entry" key={name}>
-                      <span>{name}</span>
-                      <Switch
-                        checked={true}
-                        label={`停用 ${name}`}
-                        onChange={() => void handleSingleToggle(activeAppTargetId, name)}
+              {(() => {
+                const appOnCount = activeAppTargetId
+                  ? libraryNames.filter((n) => baseOn(activeAppTargetId, n)).length
+                  : 0;
+                const appDriftN = activeAppTargetId
+                  ? libraryNames.filter(
+                      (n) => rowByName.get(n)?.per_target[activeAppTargetId]?.status === 'drifted',
+                    ).length
+                  : 0;
+                const tabCounts = [
+                  libraryNames.length,
+                  appOnCount,
+                  Math.max(0, libraryNames.length - appOnCount),
+                ];
+                return (
+                  <>
+                    <header className="topbar">
+                      <h1>
+                        {activeAppLabel}
+                        <small>
+                          {appOnCount} / {libraryNames.length}
+                        </small>
+                      </h1>
+                    </header>
+                    <div className="app-meta-strip">
+                      <CoverageBar total={libraryNames.length} on={appOnCount} drift={appDriftN} />
+                      {groupForAppId && groupForAppId.subLabels.length > 0 ? (
+                        <span
+                          className="share-tag"
+                          style={{ marginLeft: 0 }}
+                          title={`与 ${groupForAppId.subLabels.join('、')} 指向同一物理目录，这里的开关同时影响它们`}
+                        >
+                          <Icon name="link" />
+                          共用 {groupForAppId.subLabels.join('、')}
+                        </span>
+                      ) : null}
+                      <span className="app-status-line">
+                        {cloudTargetForAppId ? '本地暂存目录' : '自动备份 · 可撤销'}
+                      </span>
+                      <HelpDot
+                        text={
+                          cloudTargetForAppId
+                            ? '开关只写入本地暂存副本（自动备份可撤销），需手动上传到网页应用后才会生效。'
+                            : '开关直接生效并自动备份，可在弹出提示里一键「撤销」。停用只解除这里的挂载或移入本地备份，不删除链接源文件。'
+                        }
                       />
                     </div>
-                  ))}
-                </details>
-              ) : null}
+                    <div className="tools">
+                      <div className="group">
+                        {['全部', '已启用', '未启用'].map((label, i) => (
+                          <button
+                            type="button"
+                            key={label}
+                            aria-label={label}
+                            className={`tab${appTab === i ? ' sel' : ''}`}
+                            onClick={() => setAppTab(i)}
+                          >
+                            {label}
+                            <small className="tab-n">{tabCounts[i]}</small>
+                          </button>
+                        ))}
+                      </div>
+                        <input
+                          className="inline-search"
+                          value={searchText}
+                          onChange={(e) => setSearchText(e.target.value)}
+                          placeholder="搜索"
+                          aria-label="应用内搜索技能"
+                        />
+                      </div>
+                    <section aria-label={`${activeAppLabel} 技能开关`} style={{ marginTop: 4 }}>
+                      {appSkillNames.map((name) => {
+                        const on = isOn(activeAppTargetId, name);
+                        const cell = rowByName.get(name)?.per_target[activeAppTargetId];
+                        return (
+                          <div className="row app-switch-row" key={name} data-skill={name}>
+                            <Icon name={skillIcon(name)} className="sk" />
+                            <button type="button" className="desc" onClick={() => setSelectedSkill(name)}>
+                              <b title={name}>{displayNameOf(name)}</b>
+                              <small>{rowDescription(name)}</small>
+                            </button>
+                            {cell?.status === 'drifted' && on ? (
+                              <span className="row-note drift-warn">版本不同</span>
+                            ) : null}
+                            <Switch checked={on} label={displayNameOf(name)} onChange={() => void handleSingleToggle(activeAppTargetId, name)} />
+                            <button
+                              type="button"
+                              className="icon row-edit-btn always-visible"
+                              aria-label={`编辑 ${name}`}
+                              title="编辑技能内容"
+                              onClick={() => openEditor(name)}
+                            >
+                              <Icon name="pen" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </section>
+                    {nonLibraryOnApp.length > 0 ? (
+                      <details style={{ marginTop: 20 }}>
+                        <summary>仅此应用独有（未入库） · {nonLibraryOnApp.length} 项</summary>
+                        <p className="muted detail-small-note">关闭只移入本地备份，不影响其他目录。</p>
+                        {nonLibraryOnApp.map((name) => (
+                          <div className="entry" key={name}>
+                            <span>{name}</span>
+                            <Switch
+                              checked={true}
+                              label={`停用 ${name}`}
+                              onChange={() => void handleSingleToggle(activeAppTargetId, name)}
+                            />
+                          </div>
+                        ))}
+                      </details>
+                    ) : null}
+                  </>
+                );
+              })()}
             </>
           ) : (
             <>
@@ -1026,19 +1094,28 @@ export default function App() {
 
               <div className="tools">
                 {targetFilter !== '-1' ? (
-                  <div className="group">
-                    <span className="muted scoped-label">在 {filterTargetLabel} 中：</span>
-                    {['全部', '已启用', '未启用'].map((label, i) => (
-                      <button
-                        type="button"
-                        key={label}
-                        className={`tab${libTab === i ? ' sel' : ''}`}
-                        onClick={() => setLibTab(i)}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
+                  (() => {
+                    const scopeId = filterGroup?.repId || filterCloudTarget?.id || targetFilter;
+                    const scopedOn = sectionNames.filter((n) => isOn(scopeId, n)).length;
+                    const counts = [sectionNames.length, scopedOn, Math.max(0, sectionNames.length - scopedOn)];
+                    return (
+                      <div className="group">
+                        <span className="muted scoped-label">在 {filterTargetLabel} 中：</span>
+                        {['全部', '已启用', '未启用'].map((label, i) => (
+                          <button
+                            type="button"
+                            key={label}
+                            aria-label={label}
+                            className={`tab${libTab === i ? ' sel' : ''}`}
+                            onClick={() => setLibTab(i)}
+                          >
+                            {label}
+                            <small className="tab-n">{counts[i]}</small>
+                          </button>
+                        ))}
+                      </div>
+                    );
+                  })()
                 ) : (
                   <div className="group">
                     <input
@@ -1092,11 +1169,11 @@ export default function App() {
                 <div className="anomaly-bar">
                   <span>
                     {driftedLibNames.length > 0
-                      ? `${driftedLibNames.length} 个技能在部分应用中的版本与技能库不同`
-                      : '已筛选出版本不同的技能'}
+                      ? `${driftedLibNames.length} 个技能与应用版本不同`
+                      : '已筛选版本不同的技能'}
                   </span>
                   <button type="button" className="link-btn" onClick={() => setOnlyDrift((d) => !d)}>
-                    {onlyDrift ? '显示全部' : '查看这些技能'}
+                    {onlyDrift ? '显示全部' : '只看这些'}
                   </button>
                 </div>
               ) : null}
@@ -1120,7 +1197,11 @@ export default function App() {
                             ? `${enabledGroups.length} 个应用`
                             : '未安装';
                       const infoTargets =
-                        targetFilter !== '-1' ? filterTargetLabel : enabledGroups.map((g) => g.label).join('、');
+                        targetFilter !== '-1'
+                          ? `当前筛选：${filterTargetLabel}`
+                          : enabledGroups.length > 0
+                            ? `已安装在：${enabledGroups.map((g) => g.label).join('、')}`
+                            : '尚未安装到本地应用';
                       return (
                         <div
                           className={`row${selectedSkill === name ? ' is-selected' : ''}`}
@@ -1185,63 +1266,70 @@ export default function App() {
                   )}
                 </section>
               ) : (
-                <section className="grid" aria-label="技能矩阵">
-                  <div className="matrix-head" style={{ gridTemplateColumns: gridCols, minWidth: gridMinWidth }}>
-                    <span>技能</span>
-                    {matrixCols.map((c) => (
-                      <span key={c.key}>
-                        {c.label}
-                        {c.sub ? <small className="matrix-col-sub">{c.sub}</small> : null}
-                      </span>
-                    ))}
-                  </div>
-                  {matrixRows.length > 0 ? (
-                    matrixRows.map(({ name, inLibrary }) => {
-                      const lib = libMap.get(name);
-                      return (
-                        <div
-                          className="matrix-row"
-                          data-skill={name}
-                          key={name}
-                          style={{ gridTemplateColumns: gridCols, minWidth: gridMinWidth }}
-                        >
-                          <button
-                            type="button"
-                            className="matrix-skill"
-                            onClick={() => setSelectedSkill(name)}
-                            title={lib?.description || name}
+                <>
+                  <MatrixLegend />
+                  <section className="grid" aria-label="技能矩阵">
+                    <div className="matrix-head" style={{ gridTemplateColumns: gridCols, minWidth: gridMinWidth }}>
+                      <span>技能</span>
+                      {matrixCols.map((c) => (
+                        <span key={c.key}>
+                          {c.label}
+                          {c.sub ? <small className="matrix-col-sub">{c.sub}</small> : null}
+                        </span>
+                      ))}
+                    </div>
+                    {matrixRows.length > 0 ? (
+                      matrixRows.map(({ name, inLibrary }) => {
+                        const lib = libMap.get(name);
+                        return (
+                          <div
+                            className="matrix-row"
+                            data-skill={name}
+                            key={name}
+                            style={{ gridTemplateColumns: gridCols, minWidth: gridMinWidth }}
                           >
-                            <b style={{ fontWeight: 600 }}>{displayNameOf(name)}</b>
-                            {!inLibrary ? <small>仅本机安装，未加入技能库</small> : null}
-                          </button>
-                          {matrixCols.map((c) => {
-                            const on = isOn(c.key, name);
-                            const staged = isStaged(c.key, name);
-                            return (
-                              <button
-                                type="button"
-                                key={c.key}
-                                className={`cell${on ? ' active' : ''}${staged ? ' staged' : ''}`}
-                                aria-label={`${name} 在 ${c.label}`}
-                                aria-pressed={on}
-                                title={`${name} · ${c.label}（批量变更需预览后应用）`}
-                                onClick={() => togglePending(c.key, name)}
-                              >
-                                <Icon name={on ? 'yes' : 'no'} />
-                              </button>
-                            );
-                          })}
-                        </div>
-                      );
-                    })
-                  ) : (
-                    <div className="empty">这里暂时没有符合条件的技能</div>
-                  )}
-                  <p className="matrix-foot">
-                    矩阵为批量模式：勾选只记录你的开关意图（不动其他技能），预览确认后才一次性写入。
-                    共 {storageGroups.length} 个本地物理存储目录（共用目录已合并）。
-                  </p>
-                  <div className="group" style={{ gap: 18, flexWrap: 'wrap' }}>
+                            <button
+                              type="button"
+                              className="matrix-skill"
+                              onClick={() => setSelectedSkill(name)}
+                              title={lib?.description || name}
+                            >
+                              <b style={{ fontWeight: 600 }}>{displayNameOf(name)}</b>
+                              {!inLibrary ? <small>仅本机安装，未加入技能库</small> : null}
+                            </button>
+                            {matrixCols.map((c) => {
+                              const on = isOn(c.key, name);
+                              const staged = isStaged(c.key, name);
+                              const status = rowByName.get(name)?.per_target[c.key]?.status;
+                              return (
+                                <button
+                                  type="button"
+                                  key={c.key}
+                                  className={`cell${on ? ' active' : ''}${staged ? ' staged' : ''}`}
+                                  aria-label={`${name} 在 ${c.label}`}
+                                  aria-pressed={on}
+                                  title={cellTooltipText({
+                                    name,
+                                    targetLabel: c.label,
+                                    on,
+                                    status,
+                                    staged,
+                                    isCloud: c.cloud,
+                                  })}
+                                  onClick={() => togglePending(c.key, name)}
+                                >
+                                  <CellContent on={on} status={status} staged={staged} isCloud={c.cloud} />
+                                </button>
+                              );
+                            })}
+                          </div>
+                        );
+                      })
+                    ) : (
+                      <div className="empty">这里暂时没有符合条件的技能</div>
+                    )}
+                  </section>
+                  <div className="group" style={{ marginTop: 12, gap: 18, flexWrap: 'wrap' }}>
                     <button type="button" className="link-btn" onClick={() => setShowCloudCols((s) => !s)}>
                       {showCloudCols ? '隐藏云端导出列' : '显示云端导出列'}
                     </button>
@@ -1251,7 +1339,7 @@ export default function App() {
                       </button>
                     ) : null}
                   </div>
-                </section>
+                </>
               )}
 
               {activeCollection ? (

@@ -3,6 +3,7 @@ import { apiCall, errorMessage } from './api';
 import { Switch, copyText } from './components';
 import { Icon } from './icons';
 import { buildStorageGroups, type StorageGroup } from './model';
+import { degradationShort, EnvPills, EnvStatusBadge, HelpDot, ShareDiagram } from './visuals';
 import type { MatrixResponse, SkillDetail } from './types';
 
 interface Props {
@@ -20,13 +21,6 @@ interface Props {
   onAliasChange: (alias: string) => void;
   developerDetails: boolean;
   onClose: () => void;
-}
-
-function levelText(level?: string): string {
-  if (level === 'full') return '完整支持';
-  if (level === 'partial') return '部分脚本需省略';
-  if (level === 'unsupported') return '不适用';
-  return '未检测';
 }
 
 export function DetailDrawer({
@@ -74,18 +68,13 @@ export function DetailDrawer({
   const row = matrix.matrix_rows.find((r) => r.name === name);
   const desc = detail?.description || lib?.description || '这个技能尚未添加说明。';
   const cloudTargets = matrix.targets.filter((t) => t.cloud);
+  const cloudOnCount = cloudTargets.filter((t) => isOn(t.id, name)).length;
 
   const compat = detail?.compatibility;
   const degradations = compat?.degradations ?? [];
   const displayTitle = alias.trim() || name;
   const descTokens = lib?.est_desc_tokens ?? Math.ceil(new TextEncoder().encode(desc).length / 4);
-
-  const sharedNotes = storageGroups
-    .filter((g) => g.subLabels.length > 0)
-    .map(
-      (g) =>
-        `${g.label} 与 ${g.subLabels.join('、')} 指向同一个文件夹，这里的开关只执行一次物理写入，但会同时影响它们。`,
-    );
+  const sharedGroups = storageGroups.filter((g) => g.subLabels.length > 0);
 
   return (
     <aside className="detail-panel" aria-label="技能详情">
@@ -118,13 +107,13 @@ export function DetailDrawer({
             <Icon name="pen" />
             编辑技能内容
           </button>
-          <span className="muted" style={{ fontSize: 12.5 }}>
-            修改说明、指令与参考文件
-          </span>
         </div>
 
         <section className="detail-section" aria-label="启用的应用">
-          <h3 className="detail-h3">应用到哪些环境</h3>
+          <h3 className="detail-h3">
+            应用开关
+            <HelpDot text="开关立即生效并自动备份，可在弹出的提示条中一键「撤销」。停用只解除这里的挂载或移入本地备份，不会删除链接指向的源文件。" />
+          </h3>
           {storageGroups.map((g: StorageGroup) => {
             const on = isOn(g.repId, name);
             const cell = row?.per_target[g.repId];
@@ -137,10 +126,10 @@ export function DetailDrawer({
                   {developerDetails && cell?.status ? (
                     <small className="entry-inline-note mono"> · {cell.status}</small>
                   ) : null}
-                  {g.subLabels.length > 0 ? (
-                    <small style={{ display: 'block', fontSize: 12.5 }}>与 {g.subLabels.join('、')} 共用目录</small>
-                  ) : on && cell?.status === 'drifted' ? (
-                    <small className="entry-note">与技能库版本不同</small>
+                  {on && cell?.status === 'drifted' ? (
+                    <small className="entry-note">与库版本不同</small>
+                  ) : g.subLabels.length > 0 ? (
+                    <small className="entry-note">与 {g.subLabels.join('、')} 共用</small>
                   ) : null}
                 </span>
                 <Switch checked={on} label={g.label} onChange={() => !busy && onToggleSwitch(g.repId, name)} />
@@ -148,13 +137,15 @@ export function DetailDrawer({
             );
           })}
           {storageGroups.length === 0 ? <p className="muted">尚未配置本地应用。</p> : null}
-          {sharedNotes.length > 0 ? <p className="muted detail-small-note">{sharedNotes[0]}</p> : null}
-          <p className="muted detail-small-note">开关直接生效（自动备份），完成后弹出「撤销」可一键还原。</p>
+          {sharedGroups.map((g) => (
+            <ShareDiagram key={g.key} mainLabel={g.label} subLabels={g.subLabels} />
+          ))}
         </section>
 
         <div className="alias-box">
           <label className="muted alias-box-label" htmlFor="drawer-alias-input">
-            本机显示名称（可选，仅自己看到）
+            本机显示名
+            <HelpDot text="只改你在本机界面看到的名字，保存在本机设置中；原技能目录名与文件内容保持不变，挂载和同步不受影响。" />
           </label>
           <input
             id="drawer-alias-input"
@@ -163,61 +154,95 @@ export function DetailDrawer({
             placeholder={name}
             onChange={(e) => onAliasChange(e.target.value)}
           />
-          <p className="muted detail-small-note">保留原技能目录名 <code>{name}</code> 不变；跨应用挂载与同步不受影响。</p>
         </div>
 
-        <details>
-          <summary>云端导出（上传状态需在网页端确认）</summary>
-          <div style={{ marginTop: 6 }}>
-            {cloudTargets.map((t) => (
-              <div className="entry" key={t.id}>
-                <span>
-                  {t.label}
-                  {row?.per_target[t.id]?.status === 'exported_unverified' ? (
-                    <small className="entry-note">已暂存导出（未验证）</small>
-                  ) : null}
-                </span>
-                <Switch
-                  checked={isOn(t.id, name)}
-                  label={`${t.label} 导出暂存`}
-                  onChange={() => onToggleSwitch(t.id, name)}
-                />
-              </div>
-            ))}
-            <p className="muted detail-small-note">只写入本地暂存目录，不会自动上传到网页应用。</p>
-          </div>
-        </details>
+        {cloudTargets.length > 0 ? (
+          <details>
+            <summary>
+              <span className="sum-left">云端导出</span>
+              <span className="sum-right">
+                <span className="sum-mini-note">{cloudOnCount > 0 ? `已暂存 ${cloudOnCount}` : '仅本地暂存'}</span>
+                <Icon name="next" className="sum-caret" />
+              </span>
+            </summary>
+            <div style={{ marginTop: 6 }}>
+              {cloudTargets.map((t) => (
+                <div className="entry" key={t.id}>
+                  <span>
+                    {t.label}
+                    {row?.per_target[t.id]?.status === 'exported_unverified' ? (
+                      <small className="entry-note">本地已暂存</small>
+                    ) : null}
+                  </span>
+                  <Switch
+                    checked={isOn(t.id, name)}
+                    label={`${t.label} 导出暂存`}
+                    onChange={() => onToggleSwitch(t.id, name)}
+                  />
+                </div>
+              ))}
+              <p className="muted detail-small-note">需手动上传到网页应用后才会生效。</p>
+            </div>
+          </details>
+        ) : null}
 
         <details>
-          <summary>依赖与兼容性</summary>
+          <summary>
+            <span className="sum-left">兼容性</span>
+            <span className="sum-right">
+              <EnvPills compat={compat} />
+              <Icon name="next" className="sum-caret" />
+            </span>
+          </summary>
           <div className="detail-body-text">
-            <p>
-              本地应用：{levelText(compat?.local_harness)}；云端代码环境：{levelText(compat?.cloud_code_execution)}；纯对话环境：{levelText(compat?.chat_only)}。
-            </p>
+            <div className="env-detail-list">
+              <div className="env-detail-row">
+                <span>本地应用（Claude Code、Codex 等）</span>
+                <EnvStatusBadge kind="local" label="本地" level={compat?.local_harness} />
+              </div>
+              <div className="env-detail-row">
+                <span>云端代码环境</span>
+                <EnvStatusBadge kind="cloud" label="云端" level={compat?.cloud_code_execution} />
+              </div>
+              <div className="env-detail-row">
+                <span>纯对话环境</span>
+                <EnvStatusBadge kind="chat" label="对话" level={compat?.chat_only} />
+              </div>
+            </div>
             {degradations.length > 0 ? (
-              <ul style={{ paddingLeft: 18, color: 'var(--dim)', marginTop: 8 }}>
+              <ul className="deg-list">
                 {degradations.map((d, i) => (
-                  <li key={`${d.item}-${i}`}>
-                    <code>{d.item}</code>：{d.detail || d.reason_code}
+                  <li key={`${d.item}-${i}`} title={d.detail || d.reason_code}>
+                    <code>{d.item}</code>
+                    <span>{degradationShort(d)}</span>
                   </li>
                 ))}
               </ul>
             ) : detail ? (
-              <p className="muted detail-small-note">未检测到需要省略的脚本依赖。</p>
+              <p className="muted detail-small-note">未检测到脚本或路径限制。</p>
             ) : null}
-            <p className="muted detail-small-note">{detail?.compatibility_note || '静态能力检查，不代表模型表现。'}</p>
+            <p className="muted detail-small-note">{detail?.compatibility_note || '静态能力检查，不代表模型实际表现。'}</p>
           </div>
         </details>
 
         <details open={techOpen} onToggle={(e) => setTechOpen(e.currentTarget.open)}>
-          <summary>技术信息</summary>
+          <summary>
+            <span className="sum-left">技术信息</span>
+            <span className="sum-right">
+              <Icon name="next" className="sum-caret" />
+            </span>
+          </summary>
           <dl className="kv">
             <dt>技能标识</dt>
             <dd className="mono">{name}</dd>
-            <dt>触发描述开销</dt>
-            <dd>约 {descTokens} tokens（常驻元数据，字节估算）</dd>
-            <dt>正文调用开销</dt>
-            <dd>约 {lib?.est_tokens ?? detail?.est_tokens ?? 0} tokens（调用加载后，字节估算）</dd>
+            <dt>触发描述</dt>
+            <dd title="常驻元数据：每次会话都会载入的描述长度，UTF-8 字节 ÷ 4 粗略估算">
+              约 {descTokens} tokens（常驻·估算）
+            </dd>
+            <dt>正文开销</dt>
+            <dd title="正文在技能被调用后才加载，SKILL.md 字节 ÷ 4 粗略估算">
+              约 {lib?.est_tokens ?? detail?.est_tokens ?? 0} tokens（调用后·估算）
+            </dd>
             <dt>内容哈希</dt>
             <dd>
               <button
@@ -248,10 +273,15 @@ export function DetailDrawer({
         </details>
 
         <details key={`${name}-ver`}>
-          <summary>版本与恢复</summary>
-          <p className="muted detail-small-note">查看每次保存前的自动备份，随时恢复到之前的版本（恢复本身也可撤销）。</p>
+          <summary>
+            <span className="sum-left">版本记录</span>
+            <span className="sum-right">
+              <Icon name="next" className="sum-caret" />
+            </span>
+          </summary>
+          <p className="muted detail-small-note">每次保存前自动完整备份。</p>
           <button type="button" className="secondary-btn" style={{ marginTop: 8 }} onClick={() => onOpenVersions(name)}>
-            查看版本记录
+            查看与恢复版本
           </button>
         </details>
       </div>

@@ -488,7 +488,7 @@ struct TreeScan {
 }
 
 /// Content-addressed digest of a skill tree (sorted relative POSIX paths).
-fn scan_tree(canonical_dir: &Path) -> Result<TreeScan, ToolError> {
+fn scan_tree(canonical_dir: &Path, hash_files: bool) -> Result<TreeScan, ToolError> {
     let mut files: Vec<(String, PathBuf)> = Vec::new();
     let mut symlinks: Vec<String> = Vec::new();
     let mut specials: Vec<String> = Vec::new();
@@ -502,13 +502,18 @@ fn scan_tree(canonical_dir: &Path) -> Result<TreeScan, ToolError> {
         &mut total_bytes,
     )?;
     files.sort_by(|left, right| left.0.cmp(&right.0));
-    let mut stream = Sha256Stream::new();
-    for (relative, path) in &files {
-        let digest = sha256_file_hex(path)?;
-        stream.update(format!("{digest}  {relative}\n").as_bytes());
-    }
+    let digest = if hash_files {
+        let mut stream = Sha256Stream::new();
+        for (relative, path) in &files {
+            let digest = sha256_file_hex(path)?;
+            stream.update(format!("{digest}  {relative}\n").as_bytes());
+        }
+        stream.finalize_hex()
+    } else {
+        String::new()
+    };
     Ok(TreeScan {
-        digest: stream.finalize_hex(),
+        digest,
         symlinks,
         specials,
     })
@@ -517,6 +522,16 @@ fn scan_tree(canonical_dir: &Path) -> Result<TreeScan, ToolError> {
 /// Audit one skill directory inside the sandbox `root` and wrap the result in
 /// the standard receipt envelope.
 pub fn audit_with_receipt(root: &Path, skill_dir: &str) -> Result<Value, ToolError> {
+    audit_inner(root, skill_dir, true)
+}
+
+/// Run the exact same audit checks without hashing files for a receipt, for
+/// callers (`hub::audit_object`) that only consume `findings`.
+pub(crate) fn audit_findings_only(root: &Path, skill_dir: &str) -> Result<Value, ToolError> {
+    audit_inner(root, skill_dir, false)
+}
+
+fn audit_inner(root: &Path, skill_dir: &str, with_receipt: bool) -> Result<Value, ToolError> {
     let canonical_root = canonical_root(root)?;
     let canonical_dir = resolve_dir_in_canonical_root(&canonical_root, Path::new(skill_dir))?;
     let dir_name = canonical_dir
@@ -524,7 +539,7 @@ pub fn audit_with_receipt(root: &Path, skill_dir: &str) -> Result<Value, ToolErr
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
 
-    let scan = scan_tree(&canonical_dir)?;
+    let scan = scan_tree(&canonical_dir, with_receipt)?;
     let mut findings: Vec<Finding> = Vec::new();
     let mut checks = Checks {
         links_resolved: true,
@@ -747,6 +762,9 @@ pub fn audit_with_receipt(root: &Path, skill_dir: &str) -> Result<Value, ToolErr
             |finding| json!({"code": finding.code, "line": finding.line, "detail": finding.detail}),
         )
         .collect();
+    if !with_receipt {
+        return Ok(json!({ "findings": findings_json }));
+    }
     let result = json!({
         "skill_dir_name": dir_name.clone(),
         "ok": ok,

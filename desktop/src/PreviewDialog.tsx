@@ -1,4 +1,5 @@
 import { Modal } from './components';
+import { DiffStat } from './visuals';
 import type { MatrixResponse, PlanAction, PlanResponse } from './types';
 
 const OP_LABEL: Record<string, string> = {
@@ -8,9 +9,8 @@ const OP_LABEL: Record<string, string> = {
 };
 
 function reasonText(a: PlanAction): string {
-  if (a.entry_kind_after === 'symlink') return '以链接方式挂载';
-  if (a.op !== 'update') return '';
-  return '更新为技能库当前版本';
+  if (a.entry_kind_after === 'symlink') return '链接挂载';
+  return '';
 }
 
 export function PreviewDialog({
@@ -51,25 +51,31 @@ export function PreviewDialog({
         {loading
           ? '正在核对当前磁盘状态…'
           : changed.length > 0
-            ? `共 ${changed.length} 项更改，尚未写入磁盘。确认后才会应用。`
-            : '目标当前状态已与你的选择一致，无需写入文件。'}
+            ? `共 ${changed.length} 项更改，确认后才写入磁盘`
+            : '当前状态已与选择一致，无需写入'}
       </p>
 
       {notice ? <div className="message">{notice}</div> : null}
 
       {byTarget.map((g) => (
         <section key={g.id} style={{ marginTop: 16 }}>
-          <h3 style={{ fontSize: 15, fontWeight: 600, marginBottom: 4 }}>{g.label}</h3>
+          <h3 style={{ fontSize: 15, fontWeight: 600, marginBottom: 4 }}>
+            {g.label}
+            <small style={{ fontWeight: 400, fontSize: 12.5, color: 'var(--dim)', marginLeft: 8 }}>{g.items.length} 项</small>
+          </h3>
           {g.items.map((a, i) => (
             <div className="plan-item" key={`${a.skill}-${a.target_id}-${i}`}>
               <div className="plan-item-top">
                 <span>
-                  <span style={{ color: 'var(--dim)', marginRight: 10 }}>{OP_LABEL[a.op] || a.op}</span>
+                  <span className={`op-pill op-${a.op}`}>{OP_LABEL[a.op] || a.op}</span>
                   <b>{a.skill}</b>
                 </span>
-                {reasonText(a) ? (
-                  <span style={{ fontSize: 13.5, color: 'var(--dim)' }}>{reasonText(a)}</span>
-                ) : null}
+                <span className="group" style={{ gap: 10 }}>
+                  <DiffStat diff={a.diff} />
+                  {reasonText(a) ? (
+                    <span style={{ fontSize: 12.5, color: 'var(--dim)' }}>{reasonText(a)}</span>
+                  ) : null}
+                </span>
               </div>
               {a.diff && a.diff.length > 0 ? (
                 <details>
@@ -102,8 +108,8 @@ export function PreviewDialog({
         </div>
       ) : null}
 
-      <p className="muted" style={{ fontSize: 13.5, marginTop: 16 }}>
-        应用前会自动备份原有内容；移除链接不会改动链接指向的源目录。完成后可以在提示条中撤销。
+      <p className="muted" style={{ fontSize: 13, marginTop: 16 }}>
+        应用前自动备份，可一键撤销；移除链接不会删除源文件。
       </p>
 
       <div className="confirm">

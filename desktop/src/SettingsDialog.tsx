@@ -120,12 +120,10 @@ export function SettingsDialog({
 
           {activeCat === 'general' ? (
             <section>
-              <p className="settings-sub">同一套核心，按你习惯的深度展开。普通使用无需改动这里的任何开关。</p>
-
-              <div className="setting-row col-row">
+              <div className="setting-row col-row" style={{ marginTop: 4 }}>
                 <div className="setting-title-block">
                   <strong>显示开发者详情</strong>
-                  <small>开启后，默认展开挂载方式、内容哈希、token 估算与 MCP 接入，并在列表中显示包体规模提示。</small>
+                  <small>显示哈希、token 估算与技术细节</small>
                 </div>
                 <div className="seg-group" role="group" aria-label="开发者详情开关">
                   <button
@@ -149,7 +147,6 @@ export function SettingsDialog({
                 <div className="setting-row">
                   <div className="setting-title-block">
                     <strong>主题外观</strong>
-                    <small>浅色、深色或跟随系统外观</small>
                   </div>
                   <div className="seg-group" role="group" aria-label="主题外观">
                     {(
@@ -176,7 +173,7 @@ export function SettingsDialog({
                 <div className="setting-row">
                   <div className="setting-title-block">
                     <strong>默认打开视图</strong>
-                    <small>列表适合日常浏览和编写，矩阵适合批量开关多个应用</small>
+                    <small>列表日常浏览，矩阵批量开关</small>
                   </div>
                   <div className="seg-group" role="group" aria-label="默认视图">
                     <button
@@ -201,12 +198,12 @@ export function SettingsDialog({
 
           {activeCat === 'editor' ? (
             <section>
-              <p className="settings-sub">技能文本在本地直接编辑 SKILL.md 与包内参考文件，保存前自动备份。</p>
+              <p className="settings-sub">直接编辑本地 SKILL.md 与包内文本文件。</p>
               {rowMatches('默认分栏预览 编辑器') ? (
                 <div className="setting-row">
                   <div className="setting-title-block">
                     <strong>宽屏默认分栏预览</strong>
-                    <small>打开编辑器时同时显示 Markdown 正文和排版后的预览</small>
+                    <small>同时显示正文与预览</small>
                   </div>
                   <Switch
                     checked={prefs.editorSplit}
@@ -219,7 +216,7 @@ export function SettingsDialog({
                 <div className="setting-row">
                   <div className="setting-title-block">
                     <strong>离开前确认未保存修改</strong>
-                    <small>有未保存草稿时返回或切换页面，先询问保存或放弃</small>
+                    <small>有未保存草稿时先询问</small>
                   </div>
                   <Switch
                     checked={prefs.confirmUnsaved}
@@ -231,7 +228,7 @@ export function SettingsDialog({
               <div className="setting-row">
                 <div className="setting-title-block">
                   <strong>自动备份与版本记录</strong>
-                  <small>每次保存都把旧版本完整备份到本地，可在「版本记录」随时恢复；恢复也会先备份当前版。</small>
+                  <small>保存前备份旧版，恢复也可撤销</small>
                 </div>
                 <span className="muted">始终开启</span>
               </div>
@@ -241,12 +238,12 @@ export function SettingsDialog({
           {activeCat === 'apps' ? (
             <section>
               <p className="settings-sub">
-                当前配置了 {matrix.targets.length} 个目标（本地 {matrix.targets.filter((t) => !t.cloud).length} 个，云端导出 {matrix.targets.filter((t) => t.cloud).length} 个）。
+                本地 {matrix.targets.filter((t) => !t.cloud).length} 个目标 · 云端暂存 {matrix.targets.filter((t) => t.cloud).length} 个
               </p>
               <div className="setting-row">
                 <div className="setting-title-block">
                   <strong>应用与存储目录</strong>
-                  <small>添加或移除应用目标；移除只从列表拿掉，从不删除磁盘文件。</small>
+                  <small>添加或移除目标，不删除磁盘文件</small>
                 </div>
                 <button type="button" className="secondary-btn" onClick={onOpenTargets}>
                   管理应用与目录
@@ -255,7 +252,7 @@ export function SettingsDialog({
               <div className="setting-row">
                 <div className="setting-title-block">
                   <strong>自动发现本机应用</strong>
-                  <small>检查常见 agent harness 的技能目录（含 OpenCode 的 skill / skills 路径变体）。</small>
+                  <small>检查常见 Agent 的技能目录</small>
                 </div>
                 <button
                   type="button"
@@ -274,16 +271,14 @@ export function SettingsDialog({
                 </button>
               </div>
               {sharedCount > 0 ? (
-                <div className="message">
-                  检测到 {sharedCount} 组目标指向同一个物理目录（例如通过 Junction 指向共享的 .agents 目录）。在界面上它们已合并为一个存储单元，开关只执行一次物理变更。
-                </div>
+                <div className="message">{sharedCount} 组应用指向同一目录，已合并显示（只写一次）。</div>
               ) : null}
             </section>
           ) : null}
 
           {activeCat === 'shortcuts' ? (
             <section>
-              <p className="settings-sub">键盘操作与给 AI 客户端调用的只读接口。</p>
+              <p className="settings-sub">快捷键与只读 MCP 接入。</p>
               <div className="shortcut-table">
                 {[
                   ['Ctrl / ⌘ K', '搜索技能与快捷指令'],

@@ -19,7 +19,7 @@ Calm, warm, precise — complex underneath, simple on the surface. Both light an
 
 ![Organon dark theme](assets/screenshots/dark-mode.png)
 
-The ten design principles and Organon visual tokens are documented in [docs/DESIGN.md](docs/DESIGN.md). Opening a skill slides out a non-modal detail drawer on the right (closing with `Esc` returns to the clean single column); single switches apply immediately with one-click undo, while batch matrix edits gather in a quiet bottom dock with `预览变更`. The two Library views:
+Fewer words never means hidden meaning: drawn topology diagrams, coverage bars and status glyphs carry relationships and proportions, 2–5 character plain labels anchor meaning, and a small keyboard-focusable `?` lifeline (or one-sentence hover tooltip) holds the detail for anyone who wants it. The ten design principles and Organon visual tokens are documented in [docs/DESIGN.md](docs/DESIGN.md). Opening a skill slides out a non-modal detail drawer on the right (closing with `Esc` returns to the clean single column); single switches apply immediately with one-click undo, while batch matrix edits gather in a quiet bottom dock with `预览变更`. The two Library views:
 
 | 列表视图（默认首页） | 专业矩阵视图（`⊞` 一键切换） |
 |---|---|
@@ -179,16 +179,30 @@ Measured on a release binary (`v0.3.0`, Windows 11 x86_64, 7 trials, median; **s
 
 | Operation (end-to-end CLI subprocess wall time) | Median | Min–Max |
 |---|---:|---:|
-| `hub matrix` (14 skills × 7 targets: SHA-256, link topology, static audit) | 99.8 ms | 96.6–197.9 ms |
-| `hub plan` (5-skill switch on 1 target) | 62.9 ms | 31.5–119.0 ms |
-| `hub apply` (backup + atomic switch of 5 skills) | 125.7 ms | 92.4–159.9 ms |
-| `hub undo` (restores pre-apply tree byte-for-byte: verified 7/7) | 153.7 ms | 121.7–1321.0 ms* |
-| `export` `skill_zip` (4 skills; deterministic across 7/7 trials) | 37.0 ms | 36.2–37.8 ms |
-| `export` `plugin_zip` (4 skills; deterministic across 7/7 trials) | 28.7 ms | 28.2–30.6 ms |
-
-\* Unfiltered min–max across all 7 trials — one `undo` trial hit a ~1.32 s transient OS file-I/O stall on this machine; raw per-metric min/median/max values are preserved in `skill_hub_summary.json`.
+| `hub matrix` (14 skills × 7 targets: SHA-256, link topology, static audit) | 111.7 ms | 101.8–119.4 ms |
+| `hub plan` (5-skill switch on 1 target) | 67.7 ms | 40.0–90.1 ms |
+| `hub apply` (backup + atomic switch of 5 skills) | 165.4 ms | 115.5–209.5 ms |
+| `hub undo` (restores pre-apply tree byte-for-byte: verified 7/7) | 154.8 ms | 134.0–161.4 ms |
+| `export` `skill_zip` (4 skills; deterministic across 7/7 trials) | 48.1 ms | 42.3–54.4 ms |
+| `export` `plugin_zip` (4 skills; deterministic across 7/7 trials) | 37.3 ms | 31.8–60.4 ms |
 
 Reproduce with `python benchmarks/bench_skill_hub.py --trials 7` (`ORGANON_BIN` or `--binary` selects the binary).
+
+### Engine scaling on a heavy library (before vs. after scan-path optimization)
+
+Measured on the same Windows 11 release setup with **120 layered skills** (3 nested packs) × **8 local targets** (junction-shared `claude`/`agents` pair, cross-target symlink farms and real copy installs; 11 trials, medians with unfiltered min–max in brackets). Crucially, before/after read-only responses for `/api/matrix`, `/api/skill-detail` and `/api/skills/read` were asserted **field-for-field identical JSON** (`read_only_json_identical: true`) — these are pure IO/deduplication wins, not skipped work. Full numbers: [perf_engine_comparison.json](benchmarks/results/perf_engine_comparison.json), reproduce with [bench_engine_scaling.py](benchmarks/bench_engine_scaling.py).
+
+| Operation (median [min–max] ms) | Before (`5a750dc`) | Optimized | Speedup |
+|---|---:|---:|---:|
+| CLI `hub matrix` (subprocess wall time, startup included) | 1011.9 [908–2250] ms | 664.6 [619–691] ms | **1.52×** |
+| HTTP `GET /api/matrix` (round-trip on running server) | 949.8 [879–1154] ms | 625.1 [599–805] ms | **1.52×** |
+| HTTP `/api/skill-detail` (**open detail drawer**) | 788.6 [690–893] ms | 37.0 [31–56] ms | **21.31×** |
+| HTTP `/api/skills/read` (**open editor**) | 158.4 [141–186] ms | 35.0 [30–61] ms | **4.52×** |
+| HTTP `/api/skills/save` (**Ctrl+S save**) | 1162.7 [1057–1380] ms | 703.7 [649–907] ms | **1.65×** |
+| HTTP `/api/plan` (4-target batch switch preview) | 524.0 [471–673] ms | 361.4 [345–456] ms | **1.45×** |
+
+**What changed in the engine:** one per-operation `TreeScanCache` keyed by canonical physical directory shares file manifests and `SKILL.md` bytes across `scan_library`, junction-aliased targets and symlinked target entries (each physical directory is hashed once per pass); `skill_detail` probes **only `<target_skills>/<name>` on each target** and reuses cached manifests instead of hashing every installed skill plus re-hashing the target skill; editor read/save resolve the single requested skill from a pure directory candidate walk instead of hashing the whole library; `audit_object` reuses the same lint/symlink/size checks without computing receipt SHA-256 hashes it discards, and memoizes audits per canonical directory within a `matrix` call. Frontend lookups (`rowByName`) are O(1) maps instead of linear `.find()` scans per cell on every render. Matrix still hashes distinct physical copy trees once per scan and runs static audit once per unique skill, so remaining matrix time is bounded by real file I/O.
+
 
 ## CI and tests
 

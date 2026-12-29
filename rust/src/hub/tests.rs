@@ -2375,3 +2375,196 @@ fn opencode_singular_skill_dirs_discovered_with_unique_ids() {
     assert_eq!(oc3.len(), 4);
     assert_eq!(ids.len(), found3.len());
 }
+
+#[test]
+fn single_skill_lookups_and_target_probe_match_full_scans() {
+    let fx = fixture();
+    write_skill(&fx.library, "alpha", "Alpha skill for lookup tests.");
+    write_skill(&fx.library, "beta", "Beta skill for lookup tests.");
+    let gamma_dir = fx.library.join("packs/sub/gamma");
+    fs::create_dir_all(&gamma_dir).unwrap();
+    fs::write(
+        gamma_dir.join("SKILL.md"),
+        "---\nname: gamma\ndescription: \"Nested gamma skill.\"\n---\n\nGamma body.\n",
+    )
+    .unwrap();
+    write_skill(
+        &fx.library.join("pack-a"),
+        "dup-skill",
+        "First duplicate description.",
+    );
+    write_skill(
+        &fx.library.join("pack-b"),
+        "dup-skill",
+        "Second duplicate description.",
+    );
+
+    let full_lib = scan_library(&fx.library);
+    let mut cache = TreeScanCache::new();
+    let cached_lib = scan_library_with_cache(&fx.library, &mut cache);
+    assert_eq!(full_lib.len(), cached_lib.len());
+    for (a, b) in full_lib.iter().zip(cached_lib.iter()) {
+        assert_eq!(a.name, b.name);
+        assert_eq!(a.dir_name, b.dir_name);
+        assert_eq!(a.tree_sha256, b.tree_sha256);
+        assert_eq!(a.description, b.description);
+        assert_eq!(a.est_desc_tokens, b.est_desc_tokens);
+        assert_eq!(a.manifest, b.manifest);
+        assert_eq!(a.skill_md, b.skill_md);
+    }
+    assert!(
+        !full_lib.iter().any(|s| s.dir_name == "pack-b/dup-skill"),
+        "duplicate leaf must be deduped"
+    );
+
+    for query in [
+        "alpha",
+        "gamma",
+        "packs/sub/gamma",
+        "dup-skill",
+        "pack-b/dup-skill",
+        "missing-skill",
+    ] {
+        let from_full = if query.contains('/') {
+            full_lib.iter().find(|s| s.dir_name == query).cloned()
+        } else {
+            full_lib
+                .iter()
+                .find(|s| s.name == query)
+                .or_else(|| full_lib.iter().find(|s| s.dir_name == query))
+                .cloned()
+        };
+        let got = find_library_skill_for_edit(&fx.library, query, &mut TreeScanCache::new());
+        match (from_full, got) {
+            (None, None) => {}
+            (Some(expected), Some(actual)) => {
+                assert_eq!(expected.name, actual.name, "query={query}");
+                assert_eq!(expected.dir_name, actual.dir_name, "query={query}");
+                assert_eq!(expected.description, actual.description);
+                assert_eq!(expected.tree_sha256, actual.tree_sha256);
+                assert_eq!(expected.manifest, actual.manifest);
+            }
+            (e, g) => panic!(
+                "lookup mismatch for {query}: full={} got={}",
+                e.is_some(),
+                g.is_some()
+            ),
+        }
+    }
+    assert_eq!(
+        find_library_skill_by_leaf(&fx.library, "dup-skill", &mut TreeScanCache::new())
+            .unwrap()
+            .dir_name,
+        "pack-a/dup-skill"
+    );
+
+    let t1 = fx.root.join("targets/t1");
+    fs::create_dir_all(&t1).unwrap();
+    copy_skill(&fx.library, "alpha", &t1);
+    make_link(&fx.library.join("beta"), &t1.join("beta"));
+    make_link(&fx.root.join("nonexistent-src"), &t1.join("broken-one"));
+    fs::create_dir_all(t1.join("plain-dir")).unwrap();
+    fs::create_dir_all(t1.join(".dot-skill")).unwrap();
+    fs::write(t1.join(".dot-skill/SKILL.md"), "hidden").unwrap();
+    fs::write(t1.join("a-file.md"), "not a dir").unwrap();
+
+    let full_scan = scan_target_dir_with_cache(&t1, &mut TreeScanCache::new());
+    let expected_names: Vec<&str> = full_scan.skills.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(expected_names, vec!["alpha", "beta", "broken-one"]);
+
+    for entry in &full_scan.skills {
+        let probed = inspect_target_entry(&t1, &entry.name, &mut TreeScanCache::new()).unwrap();
+        assert_eq!(probed.name, entry.name);
+        assert_eq!(probed.path, entry.path);
+        assert_eq!(probed.entry_kind, entry.entry_kind);
+        assert_eq!(probed.is_link, entry.is_link);
+        assert_eq!(probed.broken_link, entry.broken_link);
+        assert_eq!(probed.tree_sha256, entry.tree_sha256);
+        assert_eq!(probed.est_tokens, entry.est_tokens);
+        assert_eq!(probed.skill_md, entry.skill_md);
+        assert_eq!(probed.manifest, entry.manifest);
+        assert_eq!(probed.source_path, entry.source_path);
+    }
+    for skipped in ["plain-dir", ".dot-skill", "a-file.md", "absent"] {
+        assert!(
+            inspect_target_entry(&t1, skipped, &mut TreeScanCache::new()).is_none(),
+            "{skipped} must not be probed as installed skill"
+        );
+    }
+}
+
+#[test]
+fn shared_tree_cache_never_mixes_target_paths_and_audit_matches_receipt() {
+    let fx = fixture();
+    write_skill(&fx.library, "alpha", "Alpha with extra files.");
+    let alpha_dir = fx.library.join("alpha");
+    fs::create_dir_all(alpha_dir.join("__pycache__")).unwrap();
+    fs::write(
+        alpha_dir.join(".hidden-note"),
+        "hidden file included in audit digest but not tree manifest",
+    )
+    .unwrap();
+    fs::write(alpha_dir.join("__pycache__/m.pyc"), "bytecode").unwrap();
+    let linked_extra = fx.root.join("external-ref-dir");
+    fs::create_dir_all(&linked_extra).unwrap();
+    fs::write(linked_extra.join("note.md"), "linked dir inside skill").unwrap();
+    make_link(&linked_extra, &alpha_dir.join("references-inner"));
+
+    let t1 = fx.root.join("targets/t1");
+    let t2 = fx.root.join("targets/t2");
+    fs::create_dir_all(&t1).unwrap();
+    fs::create_dir_all(&t2).unwrap();
+    make_link(&alpha_dir, &t1.join("alpha"));
+    make_link(&alpha_dir, &t2.join("alpha"));
+    let ctx = ctx_for(&fx, vec![target_spec("t1", &t1), target_spec("t2", &t2)]);
+
+    let m = matrix(&ctx).unwrap();
+    let lib_row = m["library"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["name"] == json!("alpha"))
+        .unwrap();
+    assert!(!lib_row["audit"]["findings"].as_array().unwrap().is_empty());
+
+    let mut cache = TreeScanCache::new();
+    let lib = scan_library_with_cache(&ctx.library_dir, &mut cache);
+    let s1 = scan_target_dir_with_cache(&t1, &mut cache);
+    let s2 = scan_target_dir_with_cache(&t2, &mut cache);
+    assert_eq!(
+        lib[0].tree_sha256,
+        s1.skills[0].tree_sha256.as_deref().unwrap_or("")
+    );
+    assert_eq!(s1.skills[0].tree_sha256, s2.skills[0].tree_sha256);
+    assert_eq!(s1.skills[0].path, t1.join("alpha"));
+    assert_eq!(s2.skills[0].path, t2.join("alpha"));
+
+    let receipt_env = crate::skill_audit::audit_with_receipt(&fx.library, "alpha").unwrap();
+    let raw_findings = receipt_env["result"]["findings"].as_array().unwrap();
+    assert!(
+        raw_findings
+            .iter()
+            .any(|f| f["code"] == json!("symlink_entry")),
+        "internal junction must be detected by audit"
+    );
+    let uncached = audit_object(&fx.library, "alpha", None);
+    let mut cached_again = TreeScanCache::new();
+    let cached = cached_again.audit_cached(&fx.library, "alpha", None);
+    assert_eq!(uncached, cached);
+    let mut errors = 0usize;
+    let mut warns = 0usize;
+    for f in raw_findings {
+        let code = f["code"].as_str().unwrap_or("");
+        if is_error_finding(code) {
+            errors += 1;
+        } else {
+            warns += 1;
+        }
+    }
+    assert_eq!(uncached["errors"], json!(errors));
+    assert_eq!(uncached["warnings"], json!(warns));
+    assert_eq!(
+        uncached["findings"].as_array().unwrap().len(),
+        raw_findings.len()
+    );
+}

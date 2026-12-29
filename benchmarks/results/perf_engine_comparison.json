@@ -1,0 +1,75 @@
+{
+  "baseline": {
+    "cli_matrix": {
+      "max_ms": 2249.8,
+      "median_ms": 1011.9,
+      "min_ms": 908.4
+    },
+    "http": {
+      "detail": {
+        "max_ms": 893.05,
+        "median_ms": 788.58,
+        "min_ms": 690.23
+      },
+      "matrix": {
+        "max_ms": 1153.63,
+        "median_ms": 949.84,
+        "min_ms": 878.61
+      },
+      "plan": {
+        "max_ms": 672.98,
+        "median_ms": 523.96,
+        "min_ms": 470.6
+      },
+      "read": {
+        "max_ms": 186.37,
+        "median_ms": 158.42,
+        "min_ms": 141.16
+      },
+      "save": {
+        "max_ms": 1380.28,
+        "median_ms": 1162.68,
+        "min_ms": 1056.74
+      }
+    }
+  },
+  "conflicts_count": 471,
+  "notes": "HTTP timings are round-trip against a local `organon ui` server (process startup excluded); CLI timings include process startup. Save mutates one skill per trial.",
+  "optimized": {
+    "cli_matrix": {
+      "max_ms": 691.11,
+      "median_ms": 664.62,
+      "min_ms": 618.66
+    },
+    "http": {
+      "detail": {
+        "max_ms": 55.85,
+        "median_ms": 37.0,
+        "min_ms": 30.78
+      },
+      "matrix": {
+        "max_ms": 804.7,
+        "median_ms": 625.13,
+        "min_ms": 598.64
+      },
+      "plan": {
+        "max_ms": 456.28,
+        "median_ms": 361.38,
+        "min_ms": 344.87
+      },
+      "read": {
+        "max_ms": 61.37,
+        "median_ms": 35.02,
+        "min_ms": 29.7
+      },
+      "save": {
+        "max_ms": 907.39,
+        "median_ms": 703.73,
+        "min_ms": 649.35
+      }
+    }
+  },
+  "read_only_json_identical": true,
+  "trials": 11,
+  "workload": "120 layered skills (3 packs) x 8 local targets (junction-shared claude/agents, cross-target symlink farms, real copies); diverse descriptions"
+}

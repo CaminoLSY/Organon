@@ -35,6 +35,8 @@ const PATHS = {
   review: 'M14 21H5V3H15L19 7V11M14 3V8H19M8 10H12M8 14H10M19 16A3.5 3.5 0 1 1 12 16A3.5 3.5 0 1 1 19 16ZM18 19L21 22',
   code: 'M8 6L2 12L8 18M16 6L22 12L16 18M14 4L10 20',
   terminal: 'M4 17L10 11L4 5M12 19H20',
+  link: 'M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7',
+  lock: 'M5 11h14v9H5zM8 11V7a4 4 0 0 1 8 0v4',
 } as const;
 
 export type IconName = keyof typeof PATHS;

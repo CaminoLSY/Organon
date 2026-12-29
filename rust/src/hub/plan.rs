@@ -4,13 +4,17 @@ use crate::hub_types::{HubContext, TargetSpec};
 use crate::ToolError;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use super::links;
 use super::store::{save_transaction, Transaction, TxnChange};
-use super::{scan_library, scan_target_dir, InstalledSkill, LibrarySkill};
+use super::{
+    scan_library_with_cache, scan_target_dir_with_cache, InstalledSkill, LibrarySkill, TargetScan,
+    TreeScanCache,
+};
 
 /// Canonical per-target change specification stored inside `selection`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -339,7 +343,8 @@ fn kind_compatible(entry: &InstalledSkill, target: &TargetSpec, link_mode: &str)
 
 /// Build the deterministic plan for `req` against current disk state.
 fn build_plan(ctx: &HubContext, req: &Value) -> Result<PlanBuild, ToolError> {
-    let library = scan_library(&ctx.library_dir);
+    let mut tree_cache = TreeScanCache::new();
+    let library = scan_library_with_cache(&ctx.library_dir, &mut tree_cache);
     let lib_map: BTreeMap<String, LibrarySkill> = library
         .iter()
         .map(|s| (s.name.clone(), s.clone()))
@@ -392,6 +397,11 @@ fn build_plan(ctx: &HubContext, req: &Value) -> Result<PlanBuild, ToolError> {
     let mut internal_ops: Vec<PlannedOp> = Vec::new();
     let mut snapshot_targets: Vec<Value> = Vec::new();
 
+    // Share scans across repeated or junction-aliased target entries in this
+    // single plan build; all downstream reads use content, canonical_display and
+    // target.id (never InstalledSkill.path), so sharing is exact.
+    let mut target_scan_memo: HashMap<String, Arc<TargetScan>> = HashMap::new();
+    let mut scans_by_change: Vec<Arc<TargetScan>> = Vec::with_capacity(changes.len());
     for change in &changes {
         let target = targets
             .iter()
@@ -399,7 +409,26 @@ fn build_plan(ctx: &HubContext, req: &Value) -> Result<PlanBuild, ToolError> {
             .ok_or_else(|| {
                 ToolError::not_found(format!("unknown target '{}'", change.target_id))
             })?;
-        let scan = scan_target_dir(&target.skills_dir);
+        let key = links::canonical_key(&target.skills_dir);
+        if let Some(hit) = target_scan_memo.get(&key) {
+            scans_by_change.push(Arc::clone(hit));
+        } else {
+            let arc = Arc::new(scan_target_dir_with_cache(
+                &target.skills_dir,
+                &mut tree_cache,
+            ));
+            target_scan_memo.insert(key, Arc::clone(&arc));
+            scans_by_change.push(arc);
+        }
+    }
+
+    for (change, scan) in changes.iter().zip(scans_by_change.iter()) {
+        let target = targets
+            .iter()
+            .find(|t| t.id == change.target_id)
+            .ok_or_else(|| {
+                ToolError::not_found(format!("unknown target '{}'", change.target_id))
+            })?;
         let installed: BTreeMap<&str, &InstalledSkill> =
             scan.skills.iter().map(|s| (s.name.as_str(), s)).collect();
         let remove_set: BTreeSet<&str> = change.remove_skills.iter().map(String::as_str).collect();
