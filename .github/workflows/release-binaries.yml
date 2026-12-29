@@ -134,7 +134,7 @@ jobs:
         shell: bash
         working-directory: desktop
         run: npx tauri build --bundles "${{ matrix.bundles }}"
-      - name: Stage installers and compute SHA-256 sums
+      - name: Stage installers
         shell: bash
         run: |
           set -euo pipefail
@@ -149,17 +149,7 @@ jobs:
             echo "no desktop installer matched" >&2
             exit 1
           fi
-          python - <<'PY'
-          import hashlib
-          from pathlib import Path
-          out = Path("desktop-dist")
-          lines = []
-          for p in sorted(out.iterdir()):
-              if p.is_file() and p.name != "SHA256SUMS-desktop.txt":
-                  lines.append(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n")
-          (out / "SHA256SUMS-desktop.txt").write_text("".join(lines), encoding="utf-8")
-          print("".join(lines), end="")
-          PY
+          ls -lh desktop-dist
       - name: Upload desktop installers to release
         shell: bash
         env:
@@ -170,6 +160,32 @@ jobs:
           TAG="${INPUT_TAG:-$GITHUB_REF_NAME}"
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "$TAG" --generate-notes || gh release view "$TAG" >/dev/null 2>&1
           gh release upload "$TAG" desktop-dist/* --clobber
+
+  desktop-checksums:
+    name: publish SHA256SUMS-desktop.txt
+    needs: desktop
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all desktop installers and publish SHA256SUMS-desktop.txt
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          TAG="${INPUT_TAG:-$GITHUB_REF_NAME}"
+          rm -rf desktop-dist
+          mkdir -p desktop-dist
+          gh release download "$TAG" --dir desktop-dist --pattern 'Organon_*'
+          shopt -s nullglob
+          files=(desktop-dist/Organon_*)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "no Organon_* installers downloaded" >&2
+            exit 1
+          fi
+          (cd desktop-dist && sha256sum Organon_* | LC_ALL=C sort -k2) > desktop-dist/SHA256SUMS-desktop.txt
+          cat desktop-dist/SHA256SUMS-desktop.txt
+          gh release upload "$TAG" desktop-dist/SHA256SUMS-desktop.txt --clobber
 
   checksums:
     name: publish SHA256SUMS.txt
