@@ -401,7 +401,8 @@ def test_hub_prune_managed_and_explicit_remove_skills():
         assert (target_dir / "user-tool" / "SKILL.md").is_file()
 
         plan2 = run_json("hub", "plan", "--target", "t1", "--remove-skills", "user-tool", *selector)
-        assert plan2["summary"] == {"add": 0, "update": 0, "unchanged": 1, "remove": 1}
+        # Pure incremental toggle: only named skills appear in actions (no unrelated unchanged rows).
+        assert plan2["summary"] == {"add": 0, "update": 0, "unchanged": 0, "remove": 1}
         applied2 = run_json(
             "hub",
             "apply",

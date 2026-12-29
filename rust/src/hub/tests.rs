@@ -807,7 +807,8 @@ fn prune_managed_keeps_unmanaged_and_remove_skills_turns_off_non_library() {
         .join("items/t1/legacy-tool/SKILL.md");
     assert!(backup.is_file());
 
-    // Incremental mode: remove_skills turns off a non-library skill; library skills stay on.
+    // Incremental mode: remove_skills turns off a non-library skill; library skills stay on
+    // on disk and produce no unrelated unchanged rows (pure toggle semantics).
     let p2 = plan(
         &ctx,
         &json!({"target_id": "t1", "remove_skills": ["user-tool"]}),
@@ -815,7 +816,7 @@ fn prune_managed_keeps_unmanaged_and_remove_skills_turns_off_non_library() {
     .unwrap();
     assert_eq!(
         p2["summary"],
-        json!({"add": 0, "update": 0, "unchanged": 1, "remove": 1})
+        json!({"add": 0, "update": 0, "unchanged": 0, "remove": 1})
     );
     apply(
         &ctx,
@@ -1611,4 +1612,766 @@ fn collections_accept_unicode_names_and_reject_traversal() {
     assert!(bad.is_err());
     let bad2 = save_collection(&ctx, &json!({"name": "bad\nname", "skills": []}));
     assert!(bad2.is_err());
+}
+
+// ---------------------------------------------------------------------------
+// Pure toggle semantics, layered library, Skill Studio editor and import
+// ---------------------------------------------------------------------------
+
+fn assert_summary_matches_actions(plan_value: &Value) {
+    let actions = plan_value["actions"].as_array().unwrap();
+    let mut counts = BTreeMap::from([
+        ("add", 0usize),
+        ("update", 0usize),
+        ("unchanged", 0usize),
+        ("remove", 0usize),
+    ]);
+    for action in actions {
+        let op = action["op"].as_str().unwrap();
+        *counts.get_mut(op).unwrap() += 1;
+    }
+    for (key, expected) in &counts {
+        assert_eq!(
+            plan_value["summary"][*key],
+            json!(*expected),
+            "summary mismatch for {key}"
+        );
+    }
+    let cs = plan_value["changes_summary"].as_array().unwrap();
+    let cs_total: u64 = cs
+        .iter()
+        .map(|item| {
+            let s = &item["summary"];
+            s["add"].as_u64().unwrap_or(0)
+                + s["update"].as_u64().unwrap_or(0)
+                + s["unchanged"].as_u64().unwrap_or(0)
+                + s["remove"].as_u64().unwrap_or(0)
+        })
+        .sum();
+    assert_eq!(cs_total as usize, actions.len());
+}
+
+#[test]
+fn toggle_incremental_never_touches_unrelated_or_drifted_skills() {
+    let fx = fixture();
+    write_skill(&fx.library, "alpha", "Alpha toggle source description.");
+    write_skill(&fx.library, "beta", "Beta toggle source description.");
+    write_skill(&fx.library, "gamma", "Gamma toggle source description.");
+    let t1 = fx.workspace.join("t1");
+    copy_skill(&fx.library, "alpha", &t1);
+    copy_skill(&fx.library, "beta", &t1);
+    let drifted_md = "---\nname: alpha\ndescription: \"Local drift\"\n---\n\nLOCAL-DRIFT-BYTES\n";
+    fs::write(t1.join("alpha/SKILL.md"), drifted_md).unwrap();
+    let ctx = ctx_for(&fx, vec![target_spec("t1", &t1)]);
+
+    // 1. Toggle remove beta: only beta appears in actions, drifted alpha untouched on disk.
+    let p1 = plan(
+        &ctx,
+        &json!({"target_id": "t1", "add_skills": [], "remove_skills": ["beta"], "link_mode": "auto", "prune_managed": false}),
+    )
+    .unwrap();
+    assert_eq!(
+        p1["summary"],
+        json!({"add": 0, "update": 0, "unchanged": 0, "remove": 1})
+    );
+    assert_summary_matches_actions(&p1);
+    assert_eq!(p1["actions"].as_array().unwrap().len(), 1);
+    assert_eq!(p1["actions"][0]["skill"], "beta");
+    assert_eq!(p1["actions"][0]["op"], "remove");
+    let change0 = &p1["selection"]["changes"][0];
+    assert!(change0.get("skills").map(|v| v.is_null()).unwrap_or(true));
+    assert!(
+        change0.get("add_skills").is_none(),
+        "empty add_skills omitted"
+    );
+    assert!(
+        change0.get("update_skills").is_none(),
+        "empty update_skills omitted"
+    );
+
+    let a1 = apply(
+        &ctx,
+        &json!({"selection": p1["selection"], "expected_plan_id": p1["plan_id"]}),
+    )
+    .unwrap();
+    assert_eq!(a1["applied"]["remove"], 1);
+    assert!(!t1.join("beta").exists());
+    assert_eq!(
+        fs::read_to_string(t1.join("alpha/SKILL.md")).unwrap(),
+        drifted_md
+    );
+    let backup_beta = ctx
+        .backups_dir()
+        .join(a1["txn_id"].as_str().unwrap())
+        .join("items/t1/beta/SKILL.md");
+    assert!(backup_beta.is_file());
+
+    // 2. Incremental add gamma: adds ONLY gamma, leaves alpha drifted and beta off.
+    let p2 = plan(
+        &ctx,
+        &json!({"target_id": "t1", "add_skills": ["gamma"], "link_mode": "auto"}),
+    )
+    .unwrap();
+    assert_eq!(
+        p2["summary"],
+        json!({"add": 1, "update": 0, "unchanged": 0, "remove": 0})
+    );
+    assert_summary_matches_actions(&p2);
+    assert_eq!(p2["actions"].as_array().unwrap().len(), 1);
+    apply(
+        &ctx,
+        &json!({"selection": p2["selection"], "expected_plan_id": p2["plan_id"]}),
+    )
+    .unwrap();
+    assert!(t1.join("gamma/SKILL.md").is_file());
+    assert_eq!(
+        fs::read_to_string(t1.join("alpha/SKILL.md")).unwrap(),
+        drifted_md
+    );
+    assert!(!t1.join("beta").exists());
+
+    // 3. add_skills on already-mounted drifted alpha: unchanged only, never overwrites.
+    let p3 = plan(
+        &ctx,
+        &json!({"target_id": "t1", "add_skills": ["alpha"], "link_mode": "link"}),
+    )
+    .unwrap();
+    assert_eq!(
+        p3["summary"],
+        json!({"add": 0, "update": 0, "unchanged": 1, "remove": 0})
+    );
+    assert_summary_matches_actions(&p3);
+    assert_eq!(p3["actions"].as_array().unwrap().len(), 1);
+    assert_eq!(p3["actions"][0]["op"], "unchanged");
+    assert_eq!(p3["actions"][0]["reason"], "Already enabled on target");
+    assert_eq!(p3["actions"][0]["skill"], "alpha");
+
+    // Broken link in add_skills -> relink update.
+    let t_broken = fx.workspace.join("t-broken");
+    fs::create_dir_all(&t_broken).unwrap();
+    make_link(&fx.workspace.join("nowhere"), &t_broken.join("alpha"));
+    let ctx_broken = ctx_for(&fx, vec![target_spec("tb", &t_broken)]);
+    let pb = plan(
+        &ctx_broken,
+        &json!({"target_id": "tb", "add_skills": ["alpha"], "link_mode": "copy"}),
+    )
+    .unwrap();
+    assert_eq!(pb["summary"]["update"], 1);
+    assert_eq!(pb["actions"][0]["op"], "update");
+    assert_eq!(pb["actions"][0]["entry_kind_before"], "broken_link");
+    assert_summary_matches_actions(&pb);
+
+    // remove_skills on unmounted skill -> no actions at all (not even unchanged).
+    let p_not_mounted = plan(&ctx, &json!({"target_id": "t1", "remove_skills": ["beta"]})).unwrap();
+    assert_eq!(
+        p_not_mounted["summary"],
+        json!({"add": 0, "update": 0, "unchanged": 0, "remove": 0})
+    );
+    assert!(p_not_mounted["actions"].as_array().unwrap().is_empty());
+
+    // Unknown skill names in add_skills / update_skills rejected with invalid_input.
+    assert_eq!(
+        plan(
+            &ctx,
+            &json!({"target_id": "t1", "add_skills": ["missing-skill"]})
+        )
+        .unwrap_err()
+        .code,
+        "invalid_input"
+    );
+    assert_eq!(
+        plan(
+            &ctx,
+            &json!({"target_id": "t1", "update_skills": ["missing-skill"]})
+        )
+        .unwrap_err()
+        .code,
+        "invalid_input"
+    );
+
+    // 4. Explicit update_skills DOES update drifted alpha to library version; gamma untouched.
+    let p4 = plan(
+        &ctx,
+        &json!({"target_id": "t1", "update_skills": ["alpha"], "link_mode": "copy"}),
+    )
+    .unwrap();
+    assert_eq!(
+        p4["summary"],
+        json!({"add": 0, "update": 1, "unchanged": 0, "remove": 0})
+    );
+    assert_summary_matches_actions(&p4);
+    apply(
+        &ctx,
+        &json!({"selection": p4["selection"], "expected_plan_id": p4["plan_id"]}),
+    )
+    .unwrap();
+    assert_eq!(
+        fs::read_to_string(t1.join("alpha/SKILL.md")).unwrap(),
+        fs::read_to_string(fx.library.join("alpha/SKILL.md")).unwrap()
+    );
+    assert!(t1.join("gamma/SKILL.md").is_file());
+    assert!(!t1.join("beta").exists());
+
+    // update_skills on matching skill obeys link_mode compatibility (copy now).
+    let p5 = plan(
+        &ctx,
+        &json!({"target_id": "t1", "update_skills": ["alpha"], "link_mode": "copy"}),
+    )
+    .unwrap();
+    assert_eq!(p5["summary"]["unchanged"], 1);
+    assert_eq!(p5["summary"]["update"], 0);
+    assert_summary_matches_actions(&p5);
+
+    // Legacy full-set skills array still updates drifted alpha and removes unselected library skills.
+    fs::write(t1.join("alpha/SKILL.md"), drifted_md).unwrap();
+    let legacy = plan(
+        &ctx,
+        &json!({"target_id": "t1", "skills": ["alpha"], "link_mode": "copy"}),
+    )
+    .unwrap();
+    assert_eq!(
+        legacy["summary"],
+        json!({"add": 0, "update": 1, "unchanged": 0, "remove": 1})
+    );
+    assert!(legacy["selection"]["changes"][0]
+        .get("add_skills")
+        .is_none());
+    assert!(legacy["selection"]["changes"][0]
+        .get("update_skills")
+        .is_none());
+    assert_summary_matches_actions(&legacy);
+}
+
+#[test]
+fn layered_library_scan_respects_depth_hidden_cache_and_dedupes_names() {
+    let fx = fixture();
+    write_skill(
+        &fx.library.join("packs/group-a"),
+        "nested-skill",
+        "Nested skill description.",
+    );
+    write_skill(
+        &fx.library.join("zzz-pack"),
+        "nested-skill",
+        "Duplicate leaf.",
+    );
+    write_skill(&fx.library, "flat-skill", "Flat skill description.");
+    write_skill(&fx.library.join("packs/sub"), "depth-three", "Depth three.");
+    write_skill(
+        &fx.library.join("a/b/c"),
+        "too-deep",
+        "Depth four not found.",
+    );
+    write_skill(&fx.library.join(".hidden"), "secret-skill", "Hidden.");
+    write_skill(&fx.library.join("node_modules"), "dep-skill", "Dependency.");
+    write_skill(&fx.library.join("__pycache__"), "cache-skill", "Cache.");
+    write_skill(
+        &fx.library.join("flat-skill/references"),
+        "example-skill",
+        "Nested example inside skill not discovered.",
+    );
+    fs::write(fx.library.join("packs/packs.yaml"), "groups: []\n").unwrap();
+
+    // Symlink/junction entry at library root pointing to a real skill outside root.
+    let external = write_skill(
+        &fx.root.join("external"),
+        "linked-skill",
+        "External linked.",
+    );
+    make_link(&external, &fx.library.join("linked-skill"));
+    make_link(
+        &fx.workspace.join("missing-target"),
+        &fx.library.join("broken-alias"),
+    );
+
+    let found = scan_library(&fx.library);
+    let dir_names: Vec<&str> = found.iter().map(|s| s.dir_name.as_str()).collect();
+    assert_eq!(
+        dir_names,
+        vec![
+            "flat-skill",
+            "linked-skill",
+            "packs/group-a/nested-skill",
+            "packs/sub/depth-three",
+        ]
+    );
+    let names: Vec<&str> = found.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(
+        names,
+        vec!["flat-skill", "linked-skill", "nested-skill", "depth-three"]
+    );
+    for lib in &found {
+        assert!(fx.library.join(&lib.dir_name).join("SKILL.md").is_file());
+        assert_eq!(lib.est_desc_tokens, lib.description.len().div_ceil(4));
+    }
+
+    // Non-ASCII description byte length drives est_desc_tokens.
+    write_skill(&fx.library, "unicode-desc", "触发词描述");
+    let found2 = scan_library(&fx.library);
+    let uni = found2.iter().find(|s| s.name == "unicode-desc").unwrap();
+    assert_eq!(uni.description.len(), 15);
+    assert_eq!(uni.est_desc_tokens, 4);
+    let ctx = ctx_for(&fx, vec![]);
+    let m = matrix(&ctx).unwrap();
+    assert_eq!(m["summary"]["library_count"], json!(found2.len()));
+    let uni_json = m["library"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["name"] == "unicode-desc")
+        .unwrap();
+    assert_eq!(uni_json["est_desc_tokens"], json!(4));
+    let linked_json = m["library"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["dir_name"] == "linked-skill")
+        .unwrap();
+    assert_eq!(linked_json["audit"]["status"], "ok");
+    assert!(!m["conflicts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|c| c["type"] == "name_mismatch"));
+}
+
+#[test]
+fn nested_library_skill_plan_apply_installs_from_actual_lib_dir() {
+    let fx = fixture();
+    let nested_dir = write_skill_full(
+        &fx.library.join("packs"),
+        "nested-skill",
+        "Nested pack skill.",
+        "# nested\n\nNested body.\n",
+        &[],
+    );
+    let t1 = fx.workspace.join("t1");
+    let ctx = ctx_for(&fx, vec![target_spec("t1", &t1)]);
+    let p = plan(
+        &ctx,
+        &json!({"target_id": "t1", "skills": ["nested-skill"], "link_mode": "copy"}),
+    )
+    .unwrap();
+    assert_eq!(p["summary"]["add"], 1);
+    apply(
+        &ctx,
+        &json!({"selection": p["selection"], "expected_plan_id": p["plan_id"]}),
+    )
+    .unwrap();
+    assert!(t1.join("nested-skill/SKILL.md").is_file());
+    assert!(!fx.library.join("nested-skill").exists());
+    assert_eq!(
+        fs::read_to_string(t1.join("nested-skill/SKILL.md")).unwrap(),
+        fs::read_to_string(nested_dir.join("SKILL.md")).unwrap()
+    );
+    let m = matrix(&ctx).unwrap();
+    assert_eq!(
+        row(&m, "nested-skill")["per_target"]["t1"]["status"],
+        "synced"
+    );
+}
+
+#[test]
+fn skill_edit_roundtrip_stale_undo_restore_and_traversal_guards() {
+    let fx = fixture();
+    let skill_dir = write_skill_full(
+        &fx.library,
+        "alpha",
+        "Original description.",
+        "# Alpha\n\nOriginal body with [guide](references/guide.md).\n",
+        &[
+            ("references/guide.md", "# Guide\n"),
+            ("references/old.md", "old note\n"),
+        ],
+    );
+    let custom_md = "---\nname: alpha\ndescription: \"Original description.\"\nlicense: MIT\nmetadata: sample\n---\n\n# Alpha\n\nOriginal body with [guide](references/guide.md).\n";
+    fs::write(skill_dir.join("SKILL.md"), custom_md).unwrap();
+    fs::create_dir_all(skill_dir.join("assets")).unwrap();
+    fs::write(skill_dir.join("assets/logo.png"), [0u8, 159, 146, 150]).unwrap();
+    let original_md = fs::read(skill_dir.join("SKILL.md")).unwrap();
+
+    let ctx = ctx_for(&fx, vec![]);
+    let pkg = skill_edit::read_package(&ctx, &json!({"name": "alpha"})).unwrap();
+    assert_eq!(pkg["name"], "alpha");
+    assert_eq!(pkg["dir_name"], "alpha");
+    assert_eq!(pkg["description"], "Original description.");
+    assert!(pkg["body"].as_str().unwrap().starts_with("# Alpha"));
+    let extras = pkg["extra_frontmatter"].as_array().unwrap();
+    assert!(extras.iter().any(|line| line == "license: MIT"));
+    assert!(extras.iter().any(|line| line == "metadata: sample"));
+    assert!(pkg["frontmatter_raw"]
+        .as_str()
+        .unwrap()
+        .contains("license: MIT"));
+    assert!(!pkg["frontmatter_raw"].as_str().unwrap().contains("---"));
+    assert_eq!(pkg["snapshot"].as_str().unwrap().len(), 64);
+    assert_eq!(pkg["audit"]["status"], "ok");
+    assert_eq!(pkg["backups"].as_array().unwrap().len(), 0);
+    assert!(pkg["description_note"].is_string());
+    assert_eq!(
+        pkg["est_desc_tokens"],
+        json!("Original description.".len().div_ceil(4))
+    );
+    let files = pkg["files"].as_array().unwrap();
+    let paths: Vec<&str> = files.iter().map(|f| f["path"].as_str().unwrap()).collect();
+    assert_eq!(
+        paths,
+        vec![
+            "LICENSE",
+            "SKILL.md",
+            "assets/logo.png",
+            "references/guide.md",
+            "references/old.md"
+        ]
+    );
+    assert_eq!(files[1]["kind"], "skill_md");
+    assert_eq!(files[1]["editable"], true);
+    assert_eq!(files[1]["binary"], false);
+    assert_eq!(files[1]["text"].as_str().unwrap(), custom_md);
+    assert_eq!(files[2]["kind"], "binary");
+    assert_eq!(files[2]["binary"], true);
+    assert_eq!(files[2]["editable"], false);
+    assert_eq!(files[2]["text"], Value::Null);
+
+    // Unknown or unsafe skill names on read.
+    assert_eq!(
+        skill_edit::read_package(&ctx, &json!({"name": "nope-skill"}))
+            .unwrap_err()
+            .code,
+        "not_found"
+    );
+    assert_eq!(
+        skill_edit::read_package(&ctx, &json!({"name": "../alpha"}))
+            .unwrap_err()
+            .code,
+        "invalid_input"
+    );
+
+    // Save 1: edit description, body, add + edit + remove reference files.
+    let save1 = skill_edit::save_package(
+        &ctx,
+        &json!({
+            "name": "alpha",
+            "expected_snapshot": pkg["snapshot"],
+            "description": "New \"quoted\" and \\ path description",
+            "body": "# Alpha v2\n\nSee [guide](references/guide.md).\n",
+            "file_edits": [
+                {"path": "references/new-note.md", "content": "brand new\n"},
+                {"path": "references/guide.md", "content": "# Guide v2\n"}
+            ],
+            "remove_files": ["references/old.md"]
+        }),
+    )
+    .unwrap();
+    assert_eq!(save1["saved"], true);
+    assert_eq!(save1["audit"]["status"], "ok");
+    let snap1 = save1["snapshot"].as_str().unwrap().to_string();
+    assert_ne!(snap1, pkg["snapshot"].as_str().unwrap());
+    let bak1 = save1["backup_id"].as_str().unwrap().to_string();
+    assert!(bak1.starts_with("bak_") && bak1.len() == 16);
+    assert_eq!(save1["package"]["backups"].as_array().unwrap().len(), 1);
+    let bsummary = &save1["package"]["backups"][0];
+    assert!(bsummary.get("backup_rel").is_none());
+    assert_eq!(bsummary["snapshot_after"], json!(snap1));
+    assert!(save1["matrix"]["library"].as_array().unwrap()[0]["est_desc_tokens"].is_number());
+    assert!(!skill_dir.join("references/old.md").exists());
+    assert_eq!(
+        fs::read_to_string(skill_dir.join("references/new-note.md")).unwrap(),
+        "brand new\n"
+    );
+    let md_after1 = fs::read_to_string(skill_dir.join("SKILL.md")).unwrap();
+    assert!(md_after1.contains("description: \"New \\\"quoted\\\" and \\\\ path description\""));
+    assert!(md_after1.contains("license: MIT"));
+    assert!(md_after1.contains("metadata: sample"));
+    assert!(md_after1.contains("\n---\n\n# Alpha v2\n"));
+
+    // Backup copy holds exact original SKILL.md and journal has relative backup_rel only.
+    let backup_md = ctx
+        .backups_dir()
+        .join(format!("skill-edits/{bak1}/alpha/SKILL.md"));
+    assert_eq!(fs::read(backup_md).unwrap(), original_md);
+    let journal_raw = fs::read_to_string(ctx.organon_dir().join("skill-backups.json")).unwrap();
+    let journal: Value = serde_json::from_str(&journal_raw).unwrap();
+    assert_eq!(journal["schema"], "organon.skill-backups.v1");
+    let jentry = &journal["entries"][0];
+    let rel = jentry["backup_rel"].as_str().unwrap();
+    assert!(!Path::new(rel).is_absolute());
+    assert!(!rel.contains("..") && !rel.contains('\\'));
+    assert!(jentry.get("files_changed").is_some());
+
+    // Stale save with old snapshot -> stale_plan and disk unchanged.
+    let stale = skill_edit::save_package(
+        &ctx,
+        &json!({"name": "alpha", "expected_snapshot": pkg["snapshot"], "description": "x", "body": "y"}),
+    )
+    .unwrap_err();
+    assert_eq!(stale.code, "stale_plan");
+    assert_eq!(
+        fs::read_to_string(skill_dir.join("SKILL.md")).unwrap(),
+        md_after1
+    );
+
+    // Invalid inputs all rejected with disk unchanged.
+    let snap_now = snap1.clone();
+    let mut bad_requests = vec![
+        json!({"name": "alpha", "expected_snapshot": snap_now, "description": "   ", "body": "ok"}),
+        json!({"name": "alpha", "expected_snapshot": snap_now, "description": "a\nb", "body": "ok"}),
+        json!({"name": "alpha", "description": "ok", "body": "ok"}),
+        json!({"name": "alpha", "expected_snapshot": snap_now, "description": "ok", "body": "ok", "file_edits": [{"path": "../evil.md", "content": "bad"}]}),
+        json!({"name": "alpha", "expected_snapshot": snap_now, "description": "ok", "body": "ok", "file_edits": [{"path": "/abs.md", "content": "bad"}]}),
+        json!({"name": "alpha", "expected_snapshot": snap_now, "description": "ok", "body": "ok", "file_edits": [{"path": ".hidden/x.md", "content": "bad"}]}),
+        json!({"name": "alpha", "expected_snapshot": snap_now, "description": "ok", "body": "ok", "file_edits": [{"path": "SKILL.md", "content": "bad"}]}),
+        json!({"name": "alpha", "expected_snapshot": snap_now, "description": "ok", "body": "ok", "file_edits": [{"path": format!("{}:/evil.md", 'C'), "content": "bad"}]}),
+        json!({"name": "alpha", "expected_snapshot": snap_now, "description": "ok", "body": "ok", "file_edits": [{"path": "a/b/c/d.md", "content": "bad"}]}),
+        json!({"name": "alpha", "expected_snapshot": snap_now, "description": "ok", "body": "ok", "file_edits": [{"path": "scripts/run.exe", "content": "bad"}]}),
+        json!({"name": "alpha", "expected_snapshot": snap_now, "description": "ok", "body": "ok", "remove_files": ["SKILL.md"]}),
+        json!({"name": "alpha", "expected_snapshot": snap_now, "description": "ok", "body": "ok", "remove_files": ["references/missing.md"]}),
+        json!({"name": "alpha", "expected_snapshot": snap_now, "description": "ok", "body": "ok", "extra_frontmatter": ["name: other"]}),
+        json!({"name": "alpha", "expected_snapshot": snap_now, "description": "ok", "body": "ok", "extra_frontmatter": ["no colon"]}),
+        json!({"name": "alpha", "expected_snapshot": snap_now, "description": "ok", "body": "ok", "extra_frontmatter": ["---"]}),
+        json!({"name": "alpha", "expected_snapshot": snap_now, "description": "ok", "body": "ok", "file_edits": [{"path": "references/dup.md", "content": "a"}], "remove_files": ["references/dup.md"]}),
+    ];
+    for req in bad_requests.drain(..) {
+        let err = skill_edit::save_package(&ctx, &req).unwrap_err();
+        assert!(
+            err.code == "invalid_input" || err.code == "sandbox_violation",
+            "unexpected code {} for {req}",
+            err.code
+        );
+        assert_eq!(
+            fs::read_to_string(skill_dir.join("SKILL.md")).unwrap(),
+            md_after1
+        );
+    }
+    assert!(!fx.root.join("evil.md").exists());
+    assert!(!skill_dir.join("evil.md").exists());
+
+    // Symlink/junction directory escape inside references -> sandbox_violation.
+    let outside_dir = fx.root.join("outside-junction-target");
+    fs::create_dir_all(&outside_dir).unwrap();
+    make_link(&outside_dir, &skill_dir.join("references/junc-escape"));
+    let err_escape = skill_edit::save_package(
+        &ctx,
+        &json!({
+            "name": "alpha", "expected_snapshot": snap_now, "description": "ok", "body": "ok",
+            "file_edits": [{"path": "references/junc-escape/evil.md", "content": "bad"}]
+        }),
+    )
+    .unwrap_err();
+    assert_eq!(err_escape.code, "sandbox_violation");
+    assert!(!outside_dir.join("evil.md").exists());
+
+    // Undo save1 restores exact original SKILL.md bytes and old file, removes new file.
+    let undone1 =
+        skill_edit::undo_save(&ctx, &json!({"backup_id": bak1, "name": "alpha"})).unwrap();
+    assert_eq!(undone1["restored"], true);
+    assert_eq!(undone1["snapshot"], pkg["snapshot"]);
+    assert_eq!(fs::read(skill_dir.join("SKILL.md")).unwrap(), original_md);
+    assert!(skill_dir.join("references/old.md").is_file());
+    assert!(!skill_dir.join("references/new-note.md").exists());
+
+    // Second undo of same backup_id now fails stale_plan (current == snapshot_before).
+    let again =
+        skill_edit::undo_save(&ctx, &json!({"backup_id": bak1, "name": "alpha"})).unwrap_err();
+    assert_eq!(again.code, "stale_plan");
+
+    // Save 2 and save 3 chain to test restore_backup + undo_save(pre_restore_backup_id).
+    let s2 = skill_edit::save_package(
+        &ctx,
+        &json!({"name": "alpha", "expected_snapshot": pkg["snapshot"], "description": "Version two", "body": "# V2\n"}),
+    )
+    .unwrap();
+    let bak2 = s2["backup_id"].as_str().unwrap().to_string();
+    let s3 = skill_edit::save_package(
+        &ctx,
+        &json!({"name": "alpha", "expected_snapshot": s2["snapshot"], "description": "Version three", "body": "# V3\n"}),
+    )
+    .unwrap();
+    let snap3 = s3["snapshot"].clone();
+
+    // Tampered disk edit after save3 -> undo_save refuses with stale_plan and preserves edit.
+    fs::write(skill_dir.join("references/external.txt"), "external\n").unwrap();
+    // references/external.txt changes tree hash -> stale_plan.
+    let tamper_err = skill_edit::undo_save(
+        &ctx,
+        &json!({"backup_id": s3["backup_id"], "name": "alpha"}),
+    )
+    .unwrap_err();
+    assert_eq!(tamper_err.code, "stale_plan");
+    assert!(skill_dir.join("references/external.txt").is_file());
+    fs::remove_file(skill_dir.join("references/external.txt")).unwrap();
+
+    // Restore older version (bak2 holds V1 original state).
+    let restored =
+        skill_edit::restore_backup(&ctx, &json!({"name": "alpha", "backup_id": bak2})).unwrap();
+    assert_eq!(restored["restored"], true);
+    assert_eq!(restored["snapshot"], pkg["snapshot"]);
+    assert_eq!(fs::read(skill_dir.join("SKILL.md")).unwrap(), original_md);
+    let pre_restore_id = restored["pre_restore_backup_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_ne!(pre_restore_id, bak2);
+
+    // Undo on pre_restore_backup_id reverts back to V3 (state before restore)!
+    let undone_restore =
+        skill_edit::undo_save(&ctx, &json!({"backup_id": pre_restore_id, "name": "alpha"}))
+            .unwrap();
+    assert_eq!(undone_restore["snapshot"], snap3);
+    assert!(fs::read_to_string(skill_dir.join("SKILL.md"))
+        .unwrap()
+        .contains("Version three"));
+    assert!(
+        skill_edit::read_package(&ctx, &json!({"name": "alpha"})).unwrap()["backups"]
+            .as_array()
+            .unwrap()
+            .len()
+            > 1
+    );
+}
+
+#[test]
+fn skill_edit_preserves_symlinked_library_entry_on_undo_and_restore() {
+    let fx = fixture();
+    let external = write_skill_full(
+        &fx.root.join("real-skills"),
+        "alpha",
+        "Symlinked skill.",
+        "# alpha\n\nBody.\n",
+        &[],
+    );
+    let original_external_md = fs::read(external.join("SKILL.md")).unwrap();
+    let lib_link = fx.library.join("alpha");
+    make_link(&external, &lib_link);
+    assert!(links::inspect_entry(&lib_link).is_link);
+
+    let ctx = ctx_for(&fx, vec![]);
+    let pkg = skill_edit::read_package(&ctx, &json!({"name": "alpha"})).unwrap();
+    assert_eq!(pkg["audit"]["status"], "ok");
+    let saved = skill_edit::save_package(
+        &ctx,
+        &json!({"name": "alpha", "expected_snapshot": pkg["snapshot"], "description": "Edited desc", "body": "# edited\n"}),
+    )
+    .unwrap();
+    assert_ne!(saved["snapshot"], pkg["snapshot"]);
+    let undone = skill_edit::undo_save(
+        &ctx,
+        &json!({"backup_id": saved["backup_id"], "name": "alpha"}),
+    )
+    .unwrap();
+    assert_eq!(undone["snapshot"], pkg["snapshot"]);
+    assert!(links::inspect_entry(&lib_link).is_link);
+    assert_eq!(
+        fs::read(external.join("SKILL.md")).unwrap(),
+        original_external_md
+    );
+}
+
+#[test]
+fn import_skill_validates_sources_and_rewrites_frontmatter_name() {
+    let fx = fixture();
+    fs::write(fx.workspace.join("LICENSE"), "MIT License\n").unwrap();
+    let incoming = fx.workspace.join("incoming/MyFolder");
+    fs::create_dir_all(incoming.join("__pycache__")).unwrap();
+    fs::write(
+        incoming.join("SKILL.md"),
+        "---\nname: wrong-name\ndescription: \"Imported description\"\n---\n\n# Imported\n\nBody.\n",
+    )
+    .unwrap();
+    fs::write(incoming.join("__pycache__/x.pyc"), b"junk").unwrap();
+
+    let outside_skill = write_skill(&fx.root.join("outside-src"), "outside-skill", "Outside.");
+    let non_skill = fx.workspace.join("empty-folder");
+    fs::create_dir_all(&non_skill).unwrap();
+
+    let ctx = ctx_for(&fx, vec![]);
+    // Relative `..` escaping allowed_roots -> sandbox_violation.
+    let escape_rel = format!(
+        "../outside-src/{}",
+        outside_skill.file_name().unwrap().to_str().unwrap()
+    );
+    let err = skill_edit::import_skill(&ctx, &json!({"source_dir": escape_rel})).unwrap_err();
+    assert_eq!(err.code, "sandbox_violation");
+
+    // Non-skill folder -> invalid_input.
+    assert_eq!(
+        skill_edit::import_skill(&ctx, &json!({"source_dir": non_skill.to_string_lossy()}))
+            .unwrap_err()
+            .code,
+        "invalid_input"
+    );
+    // Bad explicit kebab name -> invalid_input.
+    assert_eq!(
+        skill_edit::import_skill(
+            &ctx,
+            &json!({"source_dir": incoming.to_string_lossy(), "name": "Bad_Name"})
+        )
+        .unwrap_err()
+        .code,
+        "invalid_input"
+    );
+
+    // Import without override: non-kebab leaf falls back to frontmatter name? Frontmatter
+    // name is wrong-name (kebab) -> folder_name wrong-name; pass explicit override instead.
+    let imported = skill_edit::import_skill(
+        &ctx,
+        &json!({"source_dir": incoming.to_string_lossy(), "name": "imported-skill"}),
+    )
+    .unwrap();
+    assert_eq!(imported["imported"], true);
+    assert_eq!(imported["name"], "imported-skill");
+    let dest = fx.library.join("imported-skill");
+    assert!(dest.join("SKILL.md").is_file());
+    assert!(dest.join("LICENSE").is_file());
+    assert!(!dest.join("__pycache__").exists());
+    assert_eq!(imported["package"]["audit"]["status"], "ok");
+    assert_eq!(imported["package"]["description"], "Imported description");
+    assert_eq!(imported["matrix"]["library"].as_array().unwrap().len(), 1);
+
+    // Duplicate refused.
+    assert_eq!(
+        skill_edit::import_skill(
+            &ctx,
+            &json!({"source_dir": incoming.to_string_lossy(), "name": "imported-skill"})
+        )
+        .unwrap_err()
+        .code,
+        "invalid_input"
+    );
+
+    // Explicit absolute local path outside allowed_roots IS allowed for user-initiated import.
+    let outside_import = skill_edit::import_skill(
+        &ctx,
+        &json!({"source_dir": outside_skill.to_string_lossy(), "name": "absolute-imported"}),
+    )
+    .unwrap();
+    assert_eq!(outside_import["name"], "absolute-imported");
+    assert!(fx.library.join("absolute-imported/SKILL.md").is_file());
+}
+
+#[test]
+fn opencode_singular_skill_dirs_discovered_with_unique_ids() {
+    let fx = fixture();
+    let home = fx.home.clone();
+    fs::create_dir_all(home.join(".opencode/skill")).unwrap();
+    let found = discover_targets(&home);
+    let oc: Vec<&TargetSpec> = found.iter().filter(|t| t.kind == "opencode").collect();
+    assert_eq!(oc.len(), 1);
+    assert_eq!(oc[0].id, "opencode");
+    assert_eq!(oc[0].skills_dir, home.join(".opencode/skill"));
+
+    fs::create_dir_all(home.join(".config/opencode/skill")).unwrap();
+    let found2 = discover_targets(&home);
+    let oc2: Vec<&TargetSpec> = found2.iter().filter(|t| t.kind == "opencode").collect();
+    assert_eq!(oc2.len(), 2);
+    assert_ne!(oc2[0].id, oc2[1].id);
+    assert_eq!(oc2[0].id, "opencode");
+
+    fs::create_dir_all(home.join(".opencode/skills")).unwrap();
+    fs::create_dir_all(home.join(".config/opencode/skills")).unwrap();
+    let found3 = discover_targets(&home);
+    let ids: BTreeSet<&str> = found3.iter().map(|t| t.id.as_str()).collect();
+    let oc3: Vec<&TargetSpec> = found3.iter().filter(|t| t.kind == "opencode").collect();
+    assert_eq!(oc3.len(), 4);
+    assert_eq!(ids.len(), found3.len());
 }

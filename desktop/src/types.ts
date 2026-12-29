@@ -41,6 +41,7 @@ export interface LibrarySkill {
   files_count: number;
   size_bytes?: number;
   est_tokens: number;
+  est_desc_tokens?: number;
   audit: AuditInfo;
 }
 
@@ -211,3 +212,84 @@ export interface GitPublishResult {
   status?: string;
   import_instructions?: string;
 }
+
+export const APP_VERSION = '0.3.0';
+
+export interface SkillFileEntry {
+  path: string;
+  size_bytes: number;
+  sha256: string;
+  kind: string;
+  editable: boolean;
+  text: string | null;
+  binary: boolean;
+}
+
+export interface SkillBackupItem {
+  backup_id: string;
+  time_utc: string;
+  note: string;
+  snapshot_after?: string;
+}
+
+export interface SkillPackage {
+  name: string;
+  dir_name: string;
+  description: string;
+  body: string;
+  extra_frontmatter: string[];
+  frontmatter_raw?: string;
+  snapshot: string;
+  est_tokens: number;
+  est_desc_tokens?: number;
+  audit: AuditInfo;
+  files: SkillFileEntry[];
+  backups: SkillBackupItem[];
+  description_note?: string;
+}
+
+export interface SavePackageResponse {
+  saved: boolean;
+  name: string;
+  snapshot: string;
+  backup_id: string;
+  audit: AuditInfo;
+  matrix: MatrixResponse;
+  package: SkillPackage;
+}
+
+export interface RestorePackageResponse {
+  restored: boolean;
+  backup_id?: string;
+  pre_restore_backup_id?: string;
+  snapshot: string;
+  matrix: MatrixResponse;
+  package: SkillPackage;
+}
+
+export interface ToggleResponse {
+  noop?: boolean;
+  txn_id?: string | null;
+  applied?: { add?: number; update?: number; remove?: number; unchanged?: number };
+  matrix: MatrixResponse;
+  plan_id?: string;
+}
+
+export interface ImportSkillResponse {
+  imported: boolean;
+  name: string;
+  matrix: MatrixResponse;
+  package: SkillPackage;
+}
+
+export interface HistoryItem {
+  txn_id: string;
+  time_utc: string;
+  target_id: string;
+  add: number;
+  update: number;
+  remove: number;
+  status: string;
+  can_undo: boolean;
+}
+

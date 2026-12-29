@@ -22,6 +22,10 @@ pub(crate) struct ChangeSpec {
     pub remove_skills: Vec<String>,
     pub prune_managed: bool,
     pub link_mode: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub add_skills: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub update_skills: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -59,6 +63,7 @@ struct PlanBuild {
     changes: Vec<ChangeSpec>,
     summary: SummaryCounts,
     ops: Vec<PlannedOp>,
+    lib_dirs: BTreeMap<String, PathBuf>,
 }
 
 fn parse_string_array(value: &Value, field: &str) -> Result<Vec<String>, ToolError> {
@@ -96,6 +101,14 @@ fn parse_change(value: &Value) -> Result<ChangeSpec, ToolError> {
         None | Some(Value::Null) => Vec::new(),
         Some(value) => parse_string_array(value, "remove_skills")?,
     };
+    let add_skills = match object.get("add_skills") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(value) => parse_string_array(value, "add_skills")?,
+    };
+    let update_skills = match object.get("update_skills") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(value) => parse_string_array(value, "update_skills")?,
+    };
     let prune_managed = object
         .get("prune_managed")
         .and_then(Value::as_bool)
@@ -120,6 +133,8 @@ fn parse_change(value: &Value) -> Result<ChangeSpec, ToolError> {
         remove_skills,
         prune_managed,
         link_mode,
+        add_skills,
+        update_skills,
     })
 }
 
@@ -209,7 +224,13 @@ fn normalize_selection(
                 let skills = collection_skills(ctx, name)?;
                 change_map.insert("skills".to_string(), json!(skills));
             }
-            for key in ["remove_skills", "prune_managed", "link_mode"] {
+            for key in [
+                "remove_skills",
+                "add_skills",
+                "update_skills",
+                "prune_managed",
+                "link_mode",
+            ] {
                 if let Some(value) = root.get(key) {
                     if !value.is_null() {
                         change_map.insert(key.to_string(), value.clone());
@@ -341,6 +362,13 @@ fn build_plan(ctx: &HubContext, req: &Value) -> Result<PlanBuild, ToolError> {
                 }
             }
         }
+        for skill in change.add_skills.iter().chain(change.update_skills.iter()) {
+            if !lib_map.contains_key(skill) {
+                return Err(ToolError::invalid(format!(
+                    "unknown library skill '{skill}'"
+                )));
+            }
+        }
     }
 
     let mut warnings: Vec<String> = Vec::new();
@@ -375,6 +403,8 @@ fn build_plan(ctx: &HubContext, req: &Value) -> Result<PlanBuild, ToolError> {
         let installed: BTreeMap<&str, &InstalledSkill> =
             scan.skills.iter().map(|s| (s.name.as_str(), s)).collect();
         let remove_set: BTreeSet<&str> = change.remove_skills.iter().map(String::as_str).collect();
+        let add_set: BTreeSet<&str> = change.add_skills.iter().map(String::as_str).collect();
+        let update_set: BTreeSet<&str> = change.update_skills.iter().map(String::as_str).collect();
         let desired_explicit: Option<BTreeSet<&str>> = change
             .skills
             .as_ref()
@@ -417,6 +447,20 @@ fn build_plan(ctx: &HubContext, req: &Value) -> Result<PlanBuild, ToolError> {
                 remove_reasons.insert(entry.name.clone(), "pruned_managed");
             }
         }
+
+        // In incremental (toggle) mode (`skills: None`), only skills explicitly named in
+        // `add_skills` or `update_skills` (minus `remove_skills`) may produce add/update/unchanged rows.
+        let incremental = desired_explicit.is_none();
+        let toggle_targets: BTreeSet<String> = if incremental {
+            add_set
+                .iter()
+                .chain(update_set.iter())
+                .filter(|name| !remove_set.contains(**name))
+                .map(|name| (*name).to_string())
+                .collect()
+        } else {
+            desired_on.iter().cloned().collect()
+        };
 
         let mut counts = SummaryCounts::default();
         for (skill_name, reason) in &remove_reasons {
@@ -467,122 +511,177 @@ fn build_plan(ctx: &HubContext, req: &Value) -> Result<PlanBuild, ToolError> {
             });
         }
 
-        for skill_name in &desired_on {
+        for skill_name in &toggle_targets {
             let Some(lib) = lib_map.get(skill_name) else {
                 continue;
             };
             let entry = installed.get(skill_name.as_str()).copied();
             let new_kind = desired_kind_for_new(target, &change.link_mode);
             let path_label = format!("{}/{}", target.id, skill_name);
+            let pure_add_only = incremental && add_set.contains(skill_name.as_str());
             let (op, entry_kind_before, entry_kind_after, reason, diff): (
                 &str,
                 String,
                 String,
                 String,
                 Vec<Value>,
-            ) = match entry {
-                None => {
-                    let diff = lib
-                        .skill_md
-                        .as_deref()
-                        .map(|md| links::diff_lines("", md, 400))
-                        .unwrap_or_default();
-                    (
-                        "add",
-                        "absent".to_string(),
-                        new_kind.to_string(),
-                        "Not installed on target".to_string(),
-                        diff,
-                    )
-                }
-                Some(entry) if entry.broken_link => {
-                    let diff = lib
-                        .skill_md
-                        .as_deref()
-                        .map(|md| links::diff_lines("", md, 400))
-                        .unwrap_or_default();
-                    add_warning(
-                        &mut warnings,
-                        &mut warning_keys,
-                        format!(
-                            "{path_label}: Existing link will be unlinked (source left untouched)"
-                        ),
-                    );
-                    (
-                        "update",
-                        "broken_link".to_string(),
-                        new_kind.to_string(),
-                        "Replacing broken link".to_string(),
-                        diff,
-                    )
-                }
-                Some(entry) => {
-                    let before_kind = entry.entry_kind.clone();
-                    let hash_matches =
-                        entry.tree_sha256.as_deref() == Some(lib.tree_sha256.as_str());
-                    let compatible = kind_compatible(entry, target, &change.link_mode);
-                    if hash_matches && compatible {
+            ) = if pure_add_only {
+                match entry {
+                    None => {
+                        let diff = lib
+                            .skill_md
+                            .as_deref()
+                            .map(|md| links::diff_lines("", md, 400))
+                            .unwrap_or_default();
+                        (
+                            "add",
+                            "absent".to_string(),
+                            new_kind.to_string(),
+                            "Not installed on target".to_string(),
+                            diff,
+                        )
+                    }
+                    Some(entry) if entry.broken_link => {
+                        let diff = lib
+                            .skill_md
+                            .as_deref()
+                            .map(|md| links::diff_lines("", md, 400))
+                            .unwrap_or_default();
+                        add_warning(
+                            &mut warnings,
+                            &mut warning_keys,
+                            format!(
+                                "{path_label}: Existing link will be unlinked (source left untouched)"
+                            ),
+                        );
+                        (
+                            "update",
+                            "broken_link".to_string(),
+                            new_kind.to_string(),
+                            "Already enabled (broken link replaced)".to_string(),
+                            diff,
+                        )
+                    }
+                    Some(entry) => {
+                        let before_kind = entry.entry_kind.clone();
                         let after_kind = if entry.is_link { "symlink" } else { "copy" };
                         (
                             "unchanged",
                             before_kind,
                             after_kind.to_string(),
-                            "Already matches library".to_string(),
+                            "Already enabled on target".to_string(),
                             Vec::new(),
                         )
-                    } else {
-                        let mut reasons: Vec<String> = Vec::new();
-                        if !hash_matches {
-                            let summary = describe_manifest_diff(&entry.manifest, &lib.manifest);
-                            if summary.is_empty() {
-                                reasons.push("Content differs from library".to_string());
-                            } else {
-                                reasons.push(format!("Content differs from library ({summary})"));
+                    }
+                }
+            } else {
+                match entry {
+                    None => {
+                        let diff = lib
+                            .skill_md
+                            .as_deref()
+                            .map(|md| links::diff_lines("", md, 400))
+                            .unwrap_or_default();
+                        (
+                            "add",
+                            "absent".to_string(),
+                            new_kind.to_string(),
+                            "Not installed on target".to_string(),
+                            diff,
+                        )
+                    }
+                    Some(entry) if entry.broken_link => {
+                        let diff = lib
+                            .skill_md
+                            .as_deref()
+                            .map(|md| links::diff_lines("", md, 400))
+                            .unwrap_or_default();
+                        add_warning(
+                            &mut warnings,
+                            &mut warning_keys,
+                            format!(
+                            "{path_label}: Existing link will be unlinked (source left untouched)"
+                        ),
+                        );
+                        (
+                            "update",
+                            "broken_link".to_string(),
+                            new_kind.to_string(),
+                            "Replacing broken link".to_string(),
+                            diff,
+                        )
+                    }
+                    Some(entry) => {
+                        let before_kind = entry.entry_kind.clone();
+                        let hash_matches =
+                            entry.tree_sha256.as_deref() == Some(lib.tree_sha256.as_str());
+                        let compatible = kind_compatible(entry, target, &change.link_mode);
+                        if hash_matches && compatible {
+                            let after_kind = if entry.is_link { "symlink" } else { "copy" };
+                            (
+                                "unchanged",
+                                before_kind,
+                                after_kind.to_string(),
+                                "Already matches library".to_string(),
+                                Vec::new(),
+                            )
+                        } else {
+                            let mut reasons: Vec<String> = Vec::new();
+                            if !hash_matches {
+                                let summary =
+                                    describe_manifest_diff(&entry.manifest, &lib.manifest);
+                                if summary.is_empty() {
+                                    reasons.push("Content differs from library".to_string());
+                                } else {
+                                    reasons
+                                        .push(format!("Content differs from library ({summary})"));
+                                }
                             }
-                        }
-                        if !compatible {
-                            if target.cloud && entry.is_link {
-                                reasons.push(
-                                    "Cloud staging mirror stores copies (link -> copy)".to_string(),
-                                );
-                            } else if entry.is_link && change.link_mode == "copy" {
-                                reasons.push("Link mode changed (link -> copy)".to_string());
-                            } else if !entry.is_link && change.link_mode == "link" {
-                                reasons.push("Link mode changed (copy -> link)".to_string());
-                            } else if target.cloud {
-                                reasons.push("Cloud staging mirror stores copies".to_string());
+                            if !compatible {
+                                if target.cloud && entry.is_link {
+                                    reasons.push(
+                                        "Cloud staging mirror stores copies (link -> copy)"
+                                            .to_string(),
+                                    );
+                                } else if entry.is_link && change.link_mode == "copy" {
+                                    reasons.push("Link mode changed (link -> copy)".to_string());
+                                } else if !entry.is_link && change.link_mode == "link" {
+                                    reasons.push("Link mode changed (copy -> link)".to_string());
+                                } else if target.cloud {
+                                    reasons.push("Cloud staging mirror stores copies".to_string());
+                                }
                             }
-                        }
-                        if reasons.is_empty() {
-                            reasons.push("Updating target entry".to_string());
-                        }
-                        if entry.is_link {
-                            add_warning(
+                            if reasons.is_empty() {
+                                reasons.push("Updating target entry".to_string());
+                            }
+                            if entry.is_link {
+                                add_warning(
                                 &mut warnings,
                                 &mut warning_keys,
                                 format!(
                                     "{path_label}: Existing link will be unlinked (source left untouched)"
                                 ),
                             );
-                        }
-                        let old_md = entry.skill_md.clone().unwrap_or_default();
-                        let new_md = lib.skill_md.clone().unwrap_or_default();
-                        let diff = if old_md != new_md {
-                            if old_md.is_empty() {
-                                links::diff_lines("", &new_md, 400)
-                            } else {
-                                links::diff_lines(&old_md, &new_md, 400)
                             }
-                        } else {
-                            Vec::new()
-                        };
-                        (
-                            "update",
-                            before_kind,
-                            new_kind.to_string(),
-                            reasons.join("; "),
-                            diff,
-                        )
+                            let old_md = entry.skill_md.clone().unwrap_or_default();
+                            let new_md = lib.skill_md.clone().unwrap_or_default();
+                            let diff = if old_md != new_md {
+                                if old_md.is_empty() {
+                                    links::diff_lines("", &new_md, 400)
+                                } else {
+                                    links::diff_lines(&old_md, &new_md, 400)
+                                }
+                            } else {
+                                Vec::new()
+                            };
+                            (
+                                "update",
+                                before_kind,
+                                new_kind.to_string(),
+                                reasons.join("; "),
+                                diff,
+                            )
+                        }
                     }
                 }
             };
@@ -675,12 +774,17 @@ fn build_plan(ctx: &HubContext, req: &Value) -> Result<PlanBuild, ToolError> {
         },
         "selection": selection,
     });
+    let lib_dirs: BTreeMap<String, PathBuf> = lib_map
+        .iter()
+        .map(|(name, skill)| (name.clone(), skill.dir.clone()))
+        .collect();
     Ok(PlanBuild {
         response,
         plan_id,
         changes,
         summary: total,
         ops: internal_ops,
+        lib_dirs,
     })
 }
 
@@ -773,6 +877,7 @@ fn apply_one(
     txn_id: &str,
     target: &TargetSpec,
     op: &PlannedOp,
+    lib_dirs: &BTreeMap<String, PathBuf>,
     warnings: &mut Vec<String>,
 ) -> Result<TxnChange, ToolError> {
     let skills_dir = &target.skills_dir;
@@ -835,7 +940,10 @@ fn apply_one(
             })
         }
         "add" | "update" => {
-            let lib_dir = ctx.library_dir.join(skill);
+            let lib_dir = lib_dirs
+                .get(skill)
+                .cloned()
+                .unwrap_or_else(|| ctx.library_dir.join(skill));
             if !lib_dir.join("SKILL.md").is_file() {
                 return Err(ToolError::not_found(format!(
                     "library skill '{skill}' is missing SKILL.md"
@@ -1022,7 +1130,14 @@ pub fn apply(ctx: &HubContext, req: &Value) -> Result<Value, ToolError> {
             )));
             break;
         };
-        match apply_one(ctx, &txn_id, target, op, &mut extra_warnings) {
+        match apply_one(
+            ctx,
+            &txn_id,
+            target,
+            op,
+            &built.lib_dirs,
+            &mut extra_warnings,
+        ) {
             Ok(change) => applied_changes.push(change),
             Err(err) => {
                 failure = Some(err);

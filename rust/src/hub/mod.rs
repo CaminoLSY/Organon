@@ -7,6 +7,7 @@
 
 pub mod links;
 pub mod plan;
+pub mod skill_edit;
 pub mod store;
 
 #[cfg(test)]
@@ -27,7 +28,7 @@ const EST_TOKENS_NOTE: &str =
     "tokens estimated as SKILL.md bytes / 4 (heuristic, not model tokenizer)";
 const COMPATIBILITY_NOTE: &str = "Static capability check only — not a model performance claim.";
 
-const MIT_LICENSE: &str = "MIT License\n\nCopyright (c) 2026 Organon contributors\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n";
+pub(crate) const MIT_LICENSE: &str = "MIT License\n\nCopyright (c) 2026 Organon contributors\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n";
 
 // ---------------------------------------------------------------------------
 // Frontmatter + skill tree scanning
@@ -135,12 +136,13 @@ pub(crate) struct LibrarySkill {
     pub files_count: usize,
     pub size_bytes: u64,
     pub est_tokens: usize,
+    pub est_desc_tokens: usize,
     pub skill_md: Option<String>,
     pub manifest: BTreeMap<String, (String, u64)>,
     pub digest_error: Option<String>,
 }
 
-fn has_skill_md(dir: &Path) -> bool {
+pub(crate) fn has_skill_md(dir: &Path) -> bool {
     let md_path = dir.join("SKILL.md");
     match fs::symlink_metadata(&md_path) {
         Ok(meta) => {
@@ -151,25 +153,64 @@ fn has_skill_md(dir: &Path) -> bool {
     }
 }
 
-/// Scan the library directory for skills (subdirectories containing `SKILL.md`),
-/// sorted by directory name. Read-only and tolerant of a missing library.
-pub(crate) fn scan_library(root: &Path) -> Vec<LibrarySkill> {
-    let mut out = Vec::new();
-    let Ok(iter) = fs::read_dir(root) else {
-        return out;
+fn relative_posix_path(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .components()
+        .map(|component| component.as_os_str().to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// Collect `(dir_name, path)` for directories containing `SKILL.md` up to depth 3
+/// (root child directories are depth 1). Never recurses into a skill directory.
+fn collect_library_candidates(
+    root: &Path,
+    dir: &Path,
+    depth: usize,
+    out: &mut Vec<(String, PathBuf)>,
+) {
+    if depth > 3 {
+        return;
+    }
+    let Ok(iter) = fs::read_dir(dir) else {
+        return;
     };
-    let mut entries: Vec<(String, PathBuf)> = Vec::new();
     for entry in iter.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with('.') {
+        if name.starts_with('.') || name == "node_modules" || name == "__pycache__" {
             continue;
         }
-        entries.push((name, entry.path()));
+        let path = entry.path();
+        let info = links::inspect_entry(&path);
+        if !info.is_dir || info.broken {
+            continue;
+        }
+        if has_skill_md(&path) {
+            out.push((relative_posix_path(root, &path), path));
+        } else if depth < 3 {
+            collect_library_candidates(root, &path, depth + 1, out);
+        }
     }
-    entries.sort_by(|left, right| left.0.cmp(&right.0));
-    for (dir_name, dir) in entries {
-        let info = links::inspect_entry(&dir);
-        if !info.is_dir || info.broken || !has_skill_md(&dir) {
+}
+
+/// Scan the library directory recursively up to depth 3 for skill directories
+/// (subdirectories containing `SKILL.md`), ordered by relative POSIX path and
+/// deduplicated by leaf skill name (first relative path wins). Read-only and
+/// tolerant of a missing library.
+pub(crate) fn scan_library(root: &Path) -> Vec<LibrarySkill> {
+    let mut candidates = Vec::new();
+    collect_library_candidates(root, root, 1, &mut candidates);
+    candidates.sort_by(|left, right| left.0.cmp(&right.0));
+    let mut seen_names: BTreeSet<String> = BTreeSet::new();
+    let mut out = Vec::new();
+    for (dir_name, dir) in candidates {
+        let leaf_name = dir
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| dir_name.clone());
+        if !seen_names.insert(leaf_name.clone()) {
             continue;
         }
         let md_bytes = fs::read(dir.join("SKILL.md")).ok();
@@ -181,6 +222,8 @@ pub(crate) fn scan_library(root: &Path) -> Vec<LibrarySkill> {
             .as_deref()
             .map(parse_frontmatter_info)
             .unwrap_or_default();
+        let description = fm.description.unwrap_or_default();
+        let est_desc_tokens = description.len().div_ceil(4);
         let (tree_sha256, files_count, size_bytes, manifest, digest_error) =
             match links::skill_tree_manifest(&dir) {
                 Ok(manifest) => {
@@ -196,15 +239,16 @@ pub(crate) fn scan_library(root: &Path) -> Vec<LibrarySkill> {
                 ),
             };
         out.push(LibrarySkill {
-            name: dir_name.clone(),
+            name: leaf_name,
             dir_name,
             dir,
-            description: fm.description.unwrap_or_default(),
+            description,
             frontmatter_name: fm.name,
             tree_sha256,
             files_count,
             size_bytes,
             est_tokens,
+            est_desc_tokens,
             skill_md: md_text,
             manifest,
             digest_error,
@@ -437,18 +481,40 @@ pub fn discover_targets(home: &Path) -> Vec<TargetSpec> {
             cloud: false,
         });
     }
-    let opencode_primary = home.join(".opencode").join("skills");
-    let opencode_config = home.join(".config").join("opencode").join("skills");
-    let opencode_dir = if opencode_primary.exists() {
-        Some(opencode_primary)
-    } else if opencode_config.exists() {
-        Some(opencode_config)
-    } else {
-        None
-    };
-    if let Some(dir) = opencode_dir {
+    let opencode_candidates = [
+        (".opencode/skills", "opencode-skills"),
+        (".config/opencode/skills", "opencode-config"),
+        (".opencode/skill", "opencode-skill"),
+        (".config/opencode/skill", "opencode-config-skill"),
+    ];
+    let mut opencode_seen_keys: BTreeSet<String> = BTreeSet::new();
+    let mut opencode_count = 0usize;
+    for (relative, extra_slug) in opencode_candidates {
+        let dir = home.join(relative);
+        if !dir.exists() {
+            continue;
+        }
+        let key = links::canonical_key(&dir);
+        if !opencode_seen_keys.insert(key) {
+            continue;
+        }
+        let id = if opencode_count == 0 {
+            "opencode".to_string()
+        } else {
+            let mut candidate_id = extra_slug.to_string();
+            let mut suffix = 2usize;
+            while out
+                .iter()
+                .any(|target: &TargetSpec| target.id == candidate_id)
+            {
+                candidate_id = format!("{extra_slug}-{suffix}");
+                suffix += 1;
+            }
+            candidate_id
+        };
+        opencode_count += 1;
         out.push(TargetSpec {
-            id: "opencode".to_string(),
+            id,
             label: "OpenCode".to_string(),
             kind: "opencode".to_string(),
             skills_dir: dir,
@@ -516,7 +582,11 @@ fn is_error_finding(code: &str) -> bool {
     )
 }
 
-fn audit_object(root: &Path, skill_dir_name: &str, digest_error: Option<&String>) -> Value {
+pub(crate) fn audit_object(
+    root: &Path,
+    skill_dir_name: &str,
+    digest_error: Option<&String>,
+) -> Value {
     let mut errors = 0usize;
     let mut warnings = 0usize;
     let mut findings_json: Vec<Value> = Vec::new();
@@ -524,7 +594,25 @@ fn audit_object(root: &Path, skill_dir_name: &str, digest_error: Option<&String>
         errors += 1;
         findings_json.push(json!({"code": "digest_error", "level": "error", "message": err}));
     }
-    match crate::skill_audit::audit_with_receipt(root, skill_dir_name) {
+    let audit_result =
+        crate::skill_audit::audit_with_receipt(root, skill_dir_name).or_else(|err| {
+            if err.code != "sandbox_violation" {
+                return Err(err);
+            }
+            // Symlinked library entries may resolve outside `root`; audit them via
+            // their canonical parent directory so `name == folder` checks still work.
+            let resolved = root
+                .join(skill_dir_name)
+                .canonicalize()
+                .map_err(|_| err.clone())?;
+            let parent = resolved.parent().ok_or_else(|| err.clone())?;
+            let leaf = resolved
+                .file_name()
+                .and_then(|name| name.to_str())
+                .ok_or_else(|| err.clone())?;
+            crate::skill_audit::audit_with_receipt(parent, leaf)
+        });
+    match audit_result {
         Ok(envelope) => {
             if let Some(array) = envelope
                 .get("result")
@@ -611,13 +699,13 @@ fn build_conflicts(library: &[LibrarySkill]) -> Vec<Value> {
     let mut conflicts: Vec<Value> = Vec::new();
     for skill in library {
         if let Some(frontmatter_name) = &skill.frontmatter_name {
-            if frontmatter_name != &skill.dir_name {
+            if frontmatter_name != &skill.name {
                 conflicts.push(json!({
                     "type": "name_mismatch",
                     "skills": [skill.name],
                     "detail": format!(
                         "Frontmatter name '{}' differs from folder name '{}' — static heuristic only",
-                        frontmatter_name, skill.dir_name
+                        frontmatter_name, skill.name
                     ),
                 }));
             }
@@ -848,6 +936,7 @@ pub fn matrix(ctx: &HubContext) -> Result<Value, ToolError> {
             "files_count": skill.files_count,
             "size_bytes": skill.size_bytes,
             "est_tokens": skill.est_tokens,
+            "est_desc_tokens": skill.est_desc_tokens,
             "audit": audit,
             "est_tokens_basis": "SKILL.md bytes / 4 (rough heuristic)",
         }));
@@ -1736,6 +1825,39 @@ pub fn merge_discovered_targets(ctx: &HubContext, home: &Path) -> Result<Value, 
     }
     update_targets(ctx, list)?;
     state_value(ctx)
+}
+
+// ---------------------------------------------------------------------------
+// Pure toggle apply
+// ---------------------------------------------------------------------------
+
+/// Plan a toggle request and apply only non-noop plans (`POST /api/toggle`).
+/// When there is nothing to add, update or remove, no empty transaction is written.
+pub fn toggle_apply(ctx: &HubContext, req: &Value) -> Result<Value, ToolError> {
+    let planned = plan(ctx, req)?;
+    let summary = planned.get("summary").cloned().unwrap_or_else(|| json!({}));
+    let effective: u64 = ["add", "update", "remove"]
+        .iter()
+        .map(|key| summary.get(key).and_then(Value::as_u64).unwrap_or(0))
+        .sum();
+    if effective == 0 {
+        return Ok(json!({
+            "noop": true,
+            "txn_id": Value::Null,
+            "applied": summary,
+            "matrix": matrix(ctx)?,
+            "plan_id": planned.get("plan_id").cloned().unwrap_or(Value::Null),
+        }));
+    }
+    let apply_req = json!({
+        "selection": planned.get("selection").cloned().unwrap_or(Value::Null),
+        "expected_plan_id": planned.get("plan_id").cloned().unwrap_or(Value::Null),
+    });
+    let mut applied = apply(ctx, &apply_req)?;
+    if let Some(object) = applied.as_object_mut() {
+        object.insert("noop".to_string(), Value::Bool(false));
+    }
+    Ok(applied)
 }
 
 // ---------------------------------------------------------------------------

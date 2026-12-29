@@ -1,13 +1,13 @@
 {
-  "binary_sha256": "f62df17846473aeae67826068139fa402a1da10957fe9e8c4281d1bd2babb382",
+  "binary_sha256": "2f482ab34f312d1e5eb922ed634b5bbd6cc9e8308ace2031db66ad6a67cfa830",
   "code_pin": {
     "benchmarks/bench_skill_hub.py": "e81e3b1064f6efea92c62f03b3a9957d97b61e45a4aee5089d0b2a850ffd5a98",
     "rust/Cargo.lock": "02d6a2fe1c01be521dbd1d9059ba52245171539f445e8f0927c0c446f3aa9372",
     "rust/src/compiler/exporters.rs": "4ca22bf78587e9e874748b96c2e0b263f8dc1e1f07de6b1fec1386ead112f8e9",
     "rust/src/compiler/mod.rs": "0febf59c20259822d60dad5d358d21dbf4104f61bcfcbb0f860a0edfb1b79381",
     "rust/src/compiler/zip_store.rs": "4a361efd408b5e19318f1effd94a6f663009a228c926a316ab922ac874fbbac3",
-    "rust/src/hub/mod.rs": "b214c793c286c9078d14befb16d64497ec056fca815ff1a44879ba4ce433d5af",
-    "rust/src/hub/plan.rs": "1b6e2676a69aa16d1eacfbadbc7ae90fbcfe45b40709c50bd3ec013e98c8348c",
+    "rust/src/hub/mod.rs": "5e82af85590e0b33fef4f0e4f74fa0d788e5956d2e5ce4dfa8d46c2408eb4cf9",
+    "rust/src/hub/plan.rs": "47634b69836d6aa9bfc589f058fe334c1125ea544674316480d14a28e2d4169c",
     "scripts/make_demo_workspace.py": "43bca0b425b1f59f7a82b535a8c4e4192cb67362d153d6e629796296a5c3e08a"
   },
   "environment": {
@@ -17,35 +17,35 @@
     "python": "3.14.6"
   },
   "export_plugin_zip_4": {
-    "max_s": 0.039432,
-    "median_s": 0.036344,
-    "min_s": 0.031753
+    "max_s": 0.030627,
+    "median_s": 0.028748,
+    "min_s": 0.028169
   },
   "export_skill_zip_4": {
-    "max_s": 0.04739,
-    "median_s": 0.045783,
-    "min_s": 0.042449
+    "max_s": 0.037777,
+    "median_s": 0.036969,
+    "min_s": 0.036201
   },
   "matrix_scan": {
-    "max_s": 0.19674,
-    "median_s": 0.132248,
-    "min_s": 0.11027
+    "max_s": 0.197917,
+    "median_s": 0.09975,
+    "min_s": 0.096643
   },
   "schema": "organon.skill-hub-bench.v1",
   "switch_apply": {
-    "max_s": 0.137614,
-    "median_s": 0.116077,
-    "min_s": 0.109145
+    "max_s": 0.159875,
+    "median_s": 0.125706,
+    "min_s": 0.092419
   },
   "switch_plan": {
-    "max_s": 1.043616,
-    "median_s": 0.040802,
-    "min_s": 0.034118
+    "max_s": 0.119038,
+    "median_s": 0.062935,
+    "min_s": 0.03148
   },
   "switch_undo": {
-    "max_s": 0.194496,
-    "median_s": 0.16261,
-    "min_s": 0.148499
+    "max_s": 1.321028,
+    "median_s": 0.153715,
+    "min_s": 0.121698
   },
   "trials": 7,
   "verification": {

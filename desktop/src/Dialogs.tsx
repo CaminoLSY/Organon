@@ -5,6 +5,7 @@ import { Icon, skillIcon } from './icons';
 import type {
   ExportResult,
   GitPublishResult,
+  ImportSkillResponse,
   MatrixResponse,
   StateResponse,
 } from './types';
@@ -14,34 +15,50 @@ export function NewSkillDialog({
   onCreated,
 }: {
   onClose: () => void;
-  onCreated: (name: string) => void;
+  onCreated: (name: string, matrix?: MatrixResponse) => void;
 }) {
+  const [mode, setMode] = useState<'create' | 'import'>('create');
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [instructions, setInstructions] = useState('');
+  const [sourceDir, setSourceDir] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    const n = name.trim();
-    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(n)) {
-      setError('技能名称请使用小写英文字母、数字和短横线（例如 review-code），且以字母或数字开头。');
-      return;
-    }
-    if (!description.trim()) {
-      setError('请用一句话说明这个技能的用途。');
-      return;
-    }
-    setBusy(true);
     setError(null);
+    setBusy(true);
     try {
-      await apiCall('POST', '/api/skills/create', {
-        name: n,
-        description: description.trim(),
-        instructions: instructions.trim(),
-      });
-      onCreated(n);
+      if (mode === 'import') {
+        if (!sourceDir.trim()) {
+          setError('请填写包含 SKILL.md 的技能文件夹路径。');
+          setBusy(false);
+          return;
+        }
+        const res = await apiCall<ImportSkillResponse>('POST', '/api/skills/import', {
+          source_dir: sourceDir.trim(),
+        });
+        onCreated(res.name, res.matrix);
+      } else {
+        const n = name.trim();
+        if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(n)) {
+          setError('技能名称请使用小写英文字母、数字和短横线（例如 review-code），且以字母或数字开头。');
+          setBusy(false);
+          return;
+        }
+        if (!description.trim()) {
+          setError('请用一句话说明这个技能的用途。');
+          setBusy(false);
+          return;
+        }
+        await apiCall('POST', '/api/skills/create', {
+          name: n,
+          description: description.trim(),
+          instructions: instructions.trim(),
+        });
+        onCreated(n);
+      }
     } catch (err) {
       setError(errorMessage(err));
       setBusy(false);
@@ -50,48 +67,76 @@ export function NewSkillDialog({
 
   return (
     <Modal title="添加技能" onClose={onClose}>
-      <p className="dialog-desc">在你的技能库文件夹中新建一个标准技能目录（含 SKILL.md 与 LICENSE）。</p>
+      <div className="seg-group" role="group" aria-label="添加方式" style={{ marginBottom: 14 }}>
+        <button type="button" className={`seg-btn${mode === 'create' ? ' sel' : ''}`} onClick={() => { setMode('create'); setError(null); }}>
+          新建技能
+        </button>
+        <button type="button" className={`seg-btn${mode === 'import' ? ' sel' : ''}`} onClick={() => { setMode('import'); setError(null); }}>
+          导入本地文件夹
+        </button>
+      </div>
       <form onSubmit={submit}>
-        <label className="field-label" htmlFor="new-skill-name">
-          技能名称
-        </label>
-        <input
-          id="new-skill-name"
-          className="field"
-          value={name}
-          maxLength={48}
-          placeholder="例如 review-code"
-          onChange={(e) => setName(e.target.value)}
-          required
-        />
-        <label className="field-label" htmlFor="new-skill-desc">
-          用途
-        </label>
-        <input
-          id="new-skill-desc"
-          className="field"
-          value={description}
-          maxLength={160}
-          placeholder="用一句话说明它能做什么"
-          onChange={(e) => setDescription(e.target.value)}
-          required
-        />
-        <details>
-          <summary>补充指令（可选）</summary>
-          <textarea
-            className="field"
-            value={instructions}
-            placeholder="写给 AI 的具体执行步骤（留空则生成简洁起步模板）"
-            onChange={(e) => setInstructions(e.target.value)}
-          />
-        </details>
+        {mode === 'create' ? (
+          <>
+            <p className="dialog-desc">在你的技能库文件夹中新建标准技能目录（含 SKILL.md 与 LICENSE），创建后直接进入编辑器编写内容。</p>
+            <label className="field-label" htmlFor="new-skill-name">
+              技能名称（稳定标识）
+            </label>
+            <input
+              id="new-skill-name"
+              className="field"
+              value={name}
+              maxLength={48}
+              placeholder="例如 review-code"
+              onChange={(e) => setName(e.target.value)}
+              required
+            />
+            <label className="field-label" htmlFor="new-skill-desc">
+              用途说明
+            </label>
+            <input
+              id="new-skill-desc"
+              className="field"
+              value={description}
+              maxLength={160}
+              placeholder="用一句话说明它能做什么、什么时候用"
+              onChange={(e) => setDescription(e.target.value)}
+              required
+            />
+            <details>
+              <summary>补充指令（可选）</summary>
+              <textarea
+                className="field"
+                value={instructions}
+                placeholder="写给 AI 的具体执行步骤（也可以留空，创建后在编辑器里写）"
+                onChange={(e) => setInstructions(e.target.value)}
+              />
+            </details>
+          </>
+        ) : (
+          <>
+            <p className="dialog-desc">
+              把电脑上一个已有的技能文件夹复制进当前技能库（复制后原文件夹保持不变）。文件夹内需包含 SKILL.md。
+            </p>
+            <label className="field-label" htmlFor="import-source-dir">
+              本地技能文件夹路径
+            </label>
+            <input
+              id="import-source-dir"
+              className="field"
+              value={sourceDir}
+              placeholder="选择或输入包含 SKILL.md 的文件夹路径"
+              onChange={(e) => setSourceDir(e.target.value)}
+            />
+          </>
+        )}
         {error ? <div className="message">{error}</div> : null}
         <div className="confirm">
           <button type="button" className="secondary-btn" onClick={onClose}>
             取消
           </button>
           <button type="submit" className="primary" disabled={busy}>
-            {busy ? '正在创建…' : '添加到技能库'}
+            {busy ? '正在处理…' : mode === 'import' ? '导入到技能库' : '添加到技能库'}
           </button>
         </div>
       </form>
@@ -771,7 +816,7 @@ export function SearchDialog({
   dark: boolean;
   view: 'list' | 'matrix';
   onOpenSkill: (name: string) => void;
-  onAction: (action: 'toggle-view' | 'toggle-dark' | 'new-skill' | 'export' | 'targets') => void;
+  onAction: (action: 'toggle-view' | 'toggle-dark' | 'new-skill' | 'export' | 'targets' | 'open-settings' | 'open-history') => void;
   onClose: () => void;
 }) {
   const [query, setQuery] = useState('');
@@ -804,6 +849,8 @@ export function SearchDialog({
         run: () => onAction('toggle-dark'),
       },
       { label: '管理应用与目录', keywords: 'targets apps 应用 目录 管理', run: () => onAction('targets') },
+      { label: '打开设置', keywords: 'settings preference 设置 偏好 主题', run: () => onAction('open-settings') },
+      { label: '查看最近变更（可撤销）', keywords: 'history undo 历史 撤销 记录', run: () => onAction('open-history') },
     ];
     const q = query.trim().toLowerCase();
     if (!q) return all;

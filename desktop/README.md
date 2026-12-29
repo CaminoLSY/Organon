@@ -7,14 +7,17 @@
 
 - Shared API contract: [../docs/API_CONTRACT.md](../docs/API_CONTRACT.md).
 - Visual system and ten design principles: [../docs/DESIGN.md](../docs/DESIGN.md).
+- Product model (Library ≠ Apps ≠ Environments, toggle semantics, staged vision): [../docs/PRODUCT_MODEL.md](../docs/PRODUCT_MODEL.md).
 
 ## Design at a glance
 
-- **List view is the default home (`技能库`)**: each row shows only the skill name, one-line description and how many local apps have it enabled, separated by hairlines. Warm neutral palette (`#FFFEFA` paper, `#F6F5F0` sidebar, `#A04B31` terracotta accent used only for favorite stars, focus rings and attention notes) with equal care given to dark mode (`#222220` / `#1B1B19`).
-- **Matrix is a professional view (`⊞` toggle)**: clean `✓` and `–` cells for library skills across local targets (plus optional cloud export columns and non-library target items on demand).
-- **Right detail drawer on demand (no permanent third column)**: clicking a row opens a non-modal right drawer so you can click through skills quickly; `Esc` closes it and returns focus to the row. Contains target switches (with small notes only for `待应用` or `与技能库版本不同`), shared-directory notes, collapsible cloud-export staging (never claimed verified-active), and `<details>` sections for compatibility and technical metadata.
-- **Explicit and reversible**: all toggles only stage intent and raise a calm bottom floating dock (`N 项待变更`, `放弃`, `预览变更`). Preview uses plain-language summaries with expandable diffs -> apply with snapshot-pinned `plan_id` (`409` refreshes preview rather than auto-applying) -> toast with `撤销`.
-- **Spatial chrome**: lightweight top bar with sidebar toggle, current section crumb, and quiet `导出` / theme icon buttons; sidebar follows `+ 添加技能` (create), `技能库`, `我的收藏`, `应用与目录` (harness targets & shared directories), `分组` (real collections) and a single identity footer row.
+- **List view is the default home (`技能库`) — no misleading global enable tabs**: each row shows skill icon, name, one-line description and how many physical local storage directories contain it (`N 个应用` / `未安装`). Warm neutral palette (`#FFFEFA` paper, `#F6F5F0` sidebar, `#A04B31` terracotta accent used only for favorite stars, focus rings and attention notes) with equal care given to dark mode (`#222220` / `#1B1B19`). An anomaly bar appears only when skills drifted from library versions; `已启用 / 未启用` tabs appear only inside a specific app's scope.
+- **Apps page (`应用`)**: one row per physical storage group (shared directories like `claude/skills` junctioned to `.agents/skills` are merged via union-find in `model.ts`, written once, with sharing impact explained). Cloud staging targets (`Claude.ai`, `ChatGPT`) are listed separately and never counted as verified active.
+- **Pure, risk-proportional toggles**: single switches (app page or detail drawer) apply immediately through `/api/toggle` with `add_skills` / `remove_skills` (never touching unrelated drifted skills) and show one-click `撤销`. Batch matrix edits (`⊞`) stage into a bottom dock (`预览变更` -> `应用更改`); explicit version refreshes (`update_skills`, e.g. post-save `同步到这些应用`) always preview. Snapshot-pinned `plan_id` rejects stale applies (`409`).
+- **Skill Studio editor (`EditorPage.tsx`)**: full-page editor (not a modal) for `description`, Markdown body (`编辑 / 分栏 / 预览`, formatting toolbar, safe React-only `markdown.tsx` preview with zero `innerHTML`) and package text files (`references/`, `scripts/`, new-file allowlist, staged removable files). `Ctrl+S` save (backed up server-side, snapshot-checked `409` conflict resolution), `版本记录` restore (itself undoable), local display-name aliases in `localStorage` (never touching upstream folder/frontmatter `name`), unsaved-leave navigation guard (`继续编辑` / `放弃修改` / `保存并离开`).
+- **Right detail drawer on demand**: non-modal right drawer with one switch per storage group, local alias field, collapsible cloud-export staging, dependencies/compatibility, version history and technical metadata; `Esc` closes and restores focus.
+- **Progressive settings & history**: `设置` (`Ctrl+,`, `SettingsDialog.tsx`) with settings search, `浅色 / 深色 / 跟随系统` theme, `简洁展示 / 开发者详情` progressive disclosure switch, shortcut reference and copyable MCP config. Sidebar `最近变更` (`HistoryDialogs.tsx`) lists real backend transactions with safe undo.
+- **Spatial chrome**: sticky top bar inside `.wrap` with sidebar toggle, current crumb, and quiet `导出` / theme icon buttons; sidebar `+ 添加技能` (`新建技能` default, or `导入本地文件夹`), `技能库`, `应用`, `我的收藏`, `分组` (Collections, Unicode names allowed), footer `最近变更` and `设置` and one identity row.
 
 ## Layout
 
@@ -26,15 +29,20 @@ desktop/
   package.json          react 19, @tauri-apps/api 2, vite 7, @tauri-apps/cli 2
   src/
     main.tsx            React root
-    App.tsx             shell state, sections, favorites, staging, plan/apply/undo, shortcuts, dialogs
+    App.tsx             shell state, sections, favorites, pure toggles + batch staging, shortcuts, unsaved guard
+    model.ts            storage-group union-find, scoped filtering/sorting, local aliases, UiPrefs persistence
+    markdown.tsx        safe offline Markdown -> React element renderer (no dangerouslySetInnerHTML)
+    EditorPage.tsx      full-page Skill Studio editor (tabs, toolbar, split/preview, Ctrl+S, 409 conflict UI)
+    SettingsDialog.tsx  settings center with search, theme mode, developer details, shortcuts & MCP config
+    HistoryDialogs.tsx  Recent-changes history dialog (undo transactions) & per-skill version-backup dialog
     api.ts              unified transport (Tauri IPC + browser fetch, session token handling)
     types.ts            TypeScript JSON shapes mirroring the API contract
     components.tsx      native <dialog> wrapper, Switch, byte formatting, clipboard helper
-    DetailDrawer.tsx    non-modal right skill detail drawer (switches, cloud staging, <details>)
+    DetailDrawer.tsx    non-modal right skill detail drawer (merged storage switches, alias, <details>)
     PreviewDialog.tsx   change preview dialog (plain summary, expandable diffs, apply)
-    Dialogs.tsx         NewSkill, NewCollection, Export & Git publish, Targets management, Search (Ctrl K)
+    Dialogs.tsx         AddSkill (create/import), NewCollection, Export & Git publish, Targets, Search (Ctrl K)
     icons.tsx           monochrome 1.65px stroke SVG icon set, brand mark, deterministic icon mapping
-    styles.css          calm token-based CSS system (~14 KB, light + dark, responsive breakpoints)
+    styles.css          calm token-based CSS system (~26 KB, light + dark + system theme, responsive breakpoints)
   src-tauri/
     Cargo.toml          organon-desktop crate (lib + bin), depends on ../../rust
     Cargo.lock          committed lockfile for reproducible desktop builds

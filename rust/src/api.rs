@@ -154,6 +154,12 @@ pub fn dispatch(
         "/api/export" => crate::compiler::export(ctx, body),
         "/api/export/github" => crate::compiler::publish_git(ctx, body),
         "/api/skills/create" => crate::hub::create_skill(ctx, body),
+        "/api/skills/read" => crate::hub::skill_edit::read_package(ctx, body),
+        "/api/skills/save" => crate::hub::skill_edit::save_package(ctx, body),
+        "/api/skills/undo-save" => crate::hub::skill_edit::undo_save(ctx, body),
+        "/api/skills/restore" => crate::hub::skill_edit::restore_backup(ctx, body),
+        "/api/skills/import" => crate::hub::skill_edit::import_skill(ctx, body),
+        "/api/toggle" => crate::hub::toggle_apply(ctx, body),
         other => Err(ToolError::not_found(format!("unknown API route: {other}"))),
     }
 }

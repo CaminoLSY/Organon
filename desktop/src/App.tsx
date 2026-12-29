@@ -8,13 +8,33 @@ import {
   SearchDialog,
   TargetsDialog,
 } from './Dialogs';
+import { EditorPage, type EditorHandle } from './EditorPage';
+import { HistoryDialog, VersionsDialog } from './HistoryDialogs';
 import { PreviewDialog } from './PreviewDialog';
+import { SettingsDialog } from './SettingsDialog';
+import { Modal, Switch } from './components';
 import { BrandMark, Icon, skillIcon } from './icons';
+import {
+  baseEnabledInGroup,
+  buildStorageGroups,
+  cellMounted,
+  loadAliases,
+  loadFavorites,
+  loadPrefs,
+  saveAliases,
+  saveFavorites,
+  savePrefs,
+  type StorageGroup,
+  type UiPrefs,
+} from './model';
 import type {
   ApplyResponse,
   MatrixResponse,
   PlanResponse,
+  RestorePackageResponse,
+  SkillPackage,
   StateResponse,
+  ToggleResponse,
   UndoResponse,
 } from './types';
 
@@ -24,20 +44,20 @@ type ModalState =
   | { type: 'collection' }
   | { type: 'export'; initialSkill?: string }
   | { type: 'targets' }
-  | { type: 'search' };
+  | { type: 'search' }
+  | { type: 'settings' }
+  | { type: 'history' }
+  | { type: 'versions'; name: string }
+  | { type: 'unsaved'; action: () => void };
+
+type ToastUndo =
+  | { kind: 'switch'; txnId: string }
+  | { kind: 'skill'; backupId: string; name: string };
 
 interface ToastState {
   id: number;
   text: string;
-  txnId?: string;
-}
-
-const FAV_KEY = 'organon_favorites_v1';
-const THEME_KEY = 'organon_theme_v1';
-const VIEW_KEY = 'organon_view_v1';
-
-function cellMounted(cellStatus?: string): boolean {
-  return Boolean(cellStatus && cellStatus !== 'missing' && cellStatus !== 'broken_link');
+  undo?: ToastUndo;
 }
 
 export default function App() {
@@ -45,37 +65,38 @@ export default function App() {
   const [matrix, setMatrix] = useState<MatrixResponse | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  const [dark, setDark] = useState<boolean>(() => {
+  const [prefs, setPrefs] = useState<UiPrefs>(loadPrefs);
+  const [systemDark, setSystemDark] = useState<boolean>(() => {
     try {
-      return localStorage.getItem(THEME_KEY) === 'dark';
+      return window.matchMedia('(prefers-color-scheme: dark)').matches;
     } catch {
       return false;
     }
   });
-  const [view, setView] = useState<'list' | 'matrix'>(() => {
-    try {
-      return localStorage.getItem(VIEW_KEY) === 'matrix' ? 'matrix' : 'list';
-    } catch {
-      return 'list';
-    }
-  });
+  const dark = prefs.themeMode === 'system' ? systemDark : prefs.themeMode === 'dark';
+  const view = prefs.defaultView;
+
   const [section, setSection] = useState<string>('library');
-  const [tab, setTab] = useState<number>(0);
+  const [appTab, setAppTab] = useState<number>(0);
+  const [libTab, setLibTab] = useState<number>(0);
   const [targetFilter, setTargetFilter] = useState<string>('-1');
+  const [onlyDrift, setOnlyDrift] = useState<boolean>(false);
+  const [sortBy, setSortBy] = useState<'name' | 'apps'>('name');
+  const [searchText, setSearchText] = useState<string>('');
   const [showCloudCols, setShowCloudCols] = useState<boolean>(false);
   const [showExtraInstalled, setShowExtraInstalled] = useState<boolean>(false);
+
   const [closedDesktop, setClosedDesktop] = useState<boolean>(false);
   const [mobileOpen, setMobileOpen] = useState<boolean>(false);
   const [selectedSkill, setSelectedSkill] = useState<string | null>(null);
-  const [favorites, setFavorites] = useState<Set<string>>(() => {
-    try {
-      const raw = localStorage.getItem(FAV_KEY);
-      return raw ? new Set(JSON.parse(raw) as string[]) : new Set();
-    } catch {
-      return new Set();
-    }
-  });
+  const [editingSkill, setEditingSkill] = useState<string | null>(null);
+  const [externalPackage, setExternalPackage] = useState<{ seq: number; pkg: SkillPackage } | null>(null);
+
+  const [favorites, setFavorites] = useState<Set<string>>(loadFavorites);
+  const [aliases, setAliases] = useState<Record<string, string>>(loadAliases);
   const [pending, setPending] = useState<Record<string, boolean>>({});
+  const [togglingKey, setTogglingKey] = useState<string | null>(null);
+
   const [modal, setModal] = useState<ModalState | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
 
@@ -84,13 +105,22 @@ export default function App() {
   const [applyBusy, setApplyBusy] = useState(false);
   const [planNotice, setPlanNotice] = useState<string | null>(null);
   const lastPlanReq = useRef<Record<string, unknown> | null>(null);
+  const editorRef = useRef<EditorHandle>(null);
   const listRef = useRef<HTMLElement | null>(null);
-
   const toastTimer = useRef<number | null>(null);
-  const pushToast = useCallback((text: string, txnId?: string) => {
+
+  const updatePrefs = useCallback((next: Partial<UiPrefs>) => {
+    setPrefs((prev) => {
+      const merged = { ...prev, ...next };
+      savePrefs(merged);
+      return merged;
+    });
+  }, []);
+
+  const pushToast = useCallback((text: string, undo?: ToastUndo) => {
     if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
-    setToast({ id: Date.now() + Math.random(), text, txnId });
-    toastTimer.current = window.setTimeout(() => setToast(null), txnId ? 9000 : 6000);
+    setToast({ id: Date.now() + Math.random(), text, undo });
+    toastTimer.current = window.setTimeout(() => setToast(null), undo ? 10000 : 6000);
   }, []);
 
   const refreshAll = useCallback(async () => {
@@ -113,29 +143,19 @@ export default function App() {
   }, [refreshAll]);
 
   useEffect(() => {
+    try {
+      const mq = window.matchMedia('(prefers-color-scheme: dark)');
+      const handler = (e: MediaQueryListEvent) => setSystemDark(e.matches);
+      mq.addEventListener('change', handler);
+      return () => mq.removeEventListener('change', handler);
+    } catch {
+      return undefined;
+    }
+  }, []);
+
+  useEffect(() => {
     document.documentElement.classList.toggle('dark', dark);
-    try {
-      localStorage.setItem(THEME_KEY, dark ? 'dark' : 'light');
-    } catch {
-      /* ignore storage restrictions */
-    }
   }, [dark]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(VIEW_KEY, view);
-    } catch {
-      /* ignore */
-    }
-  }, [view]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(FAV_KEY, JSON.stringify(Array.from(favorites)));
-    } catch {
-      /* ignore */
-    }
-  }, [favorites]);
 
   useEffect(() => {
     document.body.classList.toggle('closed', closedDesktop);
@@ -143,11 +163,22 @@ export default function App() {
   }, [closedDesktop, mobileOpen]);
 
   useEffect(() => {
-    document.body.classList.toggle('detail-open', selectedSkill !== null);
+    document.body.classList.toggle('detail-open', selectedSkill !== null && !editingSkill);
     return () => {
       document.body.classList.remove('detail-open');
     };
-  }, [selectedSkill]);
+  }, [selectedSkill, editingSkill]);
+
+  const requestNavigation = useCallback(
+    (action: () => void) => {
+      if (editingSkill && prefs.confirmUnsaved && editorRef.current?.isDirty()) {
+        setModal({ type: 'unsaved', action });
+      } else {
+        action();
+      }
+    },
+    [editingSkill, prefs.confirmUnsaved],
+  );
 
   const closeDetail = useCallback((skillName?: string | null) => {
     const name = skillName ?? selectedSkill;
@@ -168,20 +199,27 @@ export default function App() {
         setModal({ type: 'search' });
         return;
       }
+      if ((e.ctrlKey || e.metaKey) && e.key === ',') {
+        e.preventDefault();
+        setModal({ type: 'settings' });
+        return;
+      }
       if (e.key === 'Escape' && !modal) {
         if (mobileOpen) setMobileOpen(false);
-        else if (selectedSkill) closeDetail();
+        else if (selectedSkill && !editingSkill) closeDetail();
       }
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [modal, mobileOpen, selectedSkill, closeDetail]);
+  }, [modal, mobileOpen, selectedSkill, editingSkill, closeDetail]);
+
+  const storageGroups = useMemo(() => buildStorageGroups(matrix), [matrix]);
 
   const baseOn = useCallback(
     (targetId: string, skillName: string): boolean => {
       if (!matrix) return false;
       const row = matrix.matrix_rows.find((r) => r.name === skillName);
-      return cellMounted(row?.per_target[targetId]?.status);
+      return cellMounted(row?.per_target[targetId]);
     },
     [matrix],
   );
@@ -217,6 +255,113 @@ export default function App() {
     [pending, baseOn],
   );
 
+  // Pure single-switch toggle: direct apply via /api/toggle with Undo toast (never touches unrelated skills).
+  const handleSingleToggle = useCallback(
+    async (targetId: string, skillName: string) => {
+      const key = `${targetId}::${skillName}`;
+      if (togglingKey) return;
+      const currentlyOn = baseOn(targetId, skillName);
+      const labelTarget =
+        storageGroups.find((g) => g.repId === targetId)?.label ||
+        matrix?.targets.find((t) => t.id === targetId)?.label ||
+        targetId;
+      const sharedSubs =
+        storageGroups.find((g) => g.repId === targetId)?.subLabels ?? [];
+      setTogglingKey(key);
+      try {
+        const res = await apiCall<ToggleResponse>('POST', '/api/toggle', {
+          target_id: targetId,
+          add_skills: currentlyOn ? [] : [skillName],
+          remove_skills: currentlyOn ? [skillName] : [],
+          link_mode: 'auto',
+        });
+        if (res.matrix) setMatrix(res.matrix);
+        else await refreshMatrix();
+        setPending((prev) => {
+          const next = { ...prev };
+          delete next[key];
+          return next;
+        });
+        if (res.noop) {
+          pushToast(`状态未改变（已是${currentlyOn ? '开启' : '关闭'}状态）`);
+        } else {
+          const extra = sharedSubs.length > 0 ? `（共享目录同时影响 ${sharedSubs.join('、')}）` : '';
+          pushToast(
+            `已在 ${labelTarget} ${currentlyOn ? '停用' : '启用'} ${aliases[skillName]?.trim() || skillName}${extra}`,
+            res.txn_id ? { kind: 'switch', txnId: res.txn_id } : undefined,
+          );
+        }
+      } catch (err) {
+        pushToast(`操作未完成：${errorMessage(err)}`);
+      } finally {
+        setTogglingKey(null);
+      }
+    },
+    [togglingKey, baseOn, storageGroups, matrix, aliases, pushToast, refreshMatrix],
+  );
+
+  const handleUndoSwitch = useCallback(
+    async (txnId: string) => {
+      try {
+        const res = await apiCall<UndoResponse>('POST', '/api/undo', { txn_id: txnId });
+        if (res.matrix) setMatrix(res.matrix);
+        else await refreshMatrix();
+        if (res.undone) pushToast('已撤销上一次更改');
+        else pushToast(`部分恢复：${res.skipped_external_changes?.length ?? 0} 处外部修改已保留`);
+      } catch (err) {
+        pushToast(`撤销未完成：${errorMessage(err)}`);
+      }
+    },
+    [pushToast, refreshMatrix],
+  );
+
+  const handleUndoSkillSave = useCallback(
+    async (name: string, backupId: string) => {
+      try {
+        const res = await apiCall<{ restored: boolean; matrix: MatrixResponse; package: SkillPackage }>(
+          'POST',
+          '/api/skills/undo-save',
+          { name, backup_id: backupId },
+        );
+        if (res.matrix) setMatrix(res.matrix);
+        if (res.package) {
+          setExternalPackage({ seq: Date.now() + Math.random(), pkg: res.package });
+        }
+        pushToast('已撤销上次保存，恢复到保存前版本');
+      } catch (err) {
+        pushToast(`撤销保存未完成（若之后又有修改会先保护新改动）：${errorMessage(err)}`);
+      }
+    },
+    [pushToast],
+  );
+
+  const handleToastUndo = useCallback(
+    (u: ToastUndo) => {
+      setToast(null);
+      if (u.kind === 'switch') void handleUndoSwitch(u.txnId);
+      else void handleUndoSkillSave(u.name, u.backupId);
+    },
+    [handleUndoSwitch, handleUndoSkillSave],
+  );
+
+  const toggleFavorite = useCallback((name: string) => {
+    setFavorites((prev) => {
+      const next = new Set(prev);
+      if (next.has(name)) next.delete(name);
+      else next.add(name);
+      saveFavorites(next);
+      return next;
+    });
+  }, []);
+
+  const handleAliasChange = useCallback((name: string, value: string) => {
+    setAliases((prev) => {
+      const next = { ...prev, [name]: value };
+      saveAliases(next);
+      return next;
+    });
+  }, []);
+
   const stagedKeys = useMemo(
     () =>
       Object.keys(pending).filter((k) => {
@@ -230,53 +375,26 @@ export default function App() {
   const stagedCount = stagedKeys.length;
   const stagedTargetCount = new Set(stagedKeys.map((k) => k.slice(0, k.indexOf('::')))).size;
 
-  const toggleFavorite = useCallback((name: string) => {
-    setFavorites((prev) => {
-      const next = new Set(prev);
-      if (next.has(name)) next.delete(name);
-      else next.add(name);
-      return next;
-    });
-  }, []);
-
-  const buildPlanRequest = useCallback((): Record<string, unknown> => {
-    if (!matrix) return { changes: [], link_mode: 'auto' };
+  // Build PURE INCREMENTAL toggle plan (add_skills / remove_skills, never full `skills` set).
+  const buildTogglePlanRequest = useCallback((): Record<string, unknown> => {
     const byTarget = new Map<string, Array<[string, boolean]>>();
-    for (const [key, val] of Object.entries(pending)) {
-      const idx = key.indexOf('::');
-      const tid = key.slice(0, idx);
-      const name = key.slice(idx + 2);
-      if (val === baseOn(tid, name)) continue;
+    for (const k of stagedKeys) {
+      const idx = k.indexOf('::');
+      const tid = k.slice(0, idx);
+      const name = k.slice(idx + 2);
       const arr = byTarget.get(tid) ?? [];
-      arr.push([name, val]);
+      arr.push([name, pending[k]]);
       byTarget.set(tid, arr);
     }
-    const libSet = new Set(matrix.library.map((s) => s.name));
-    const changes = Array.from(byTarget.entries()).map(([tid, items]) => {
-      const desiredLib = new Set(
-        matrix.matrix_rows
-          .filter((r) => r.in_library && baseOn(tid, r.name))
-          .map((r) => r.name),
-      );
-      const removeSkills = new Set<string>();
-      for (const [name, val] of items) {
-        if (libSet.has(name)) {
-          if (val) desiredLib.add(name);
-          else desiredLib.delete(name);
-        } else if (!val) {
-          removeSkills.add(name);
-        }
-      }
-      return {
-        target_id: tid,
-        skills: Array.from(desiredLib).sort(),
-        remove_skills: Array.from(removeSkills).sort(),
-        prune_managed: false,
-        link_mode: 'auto',
-      };
-    });
+    const changes = Array.from(byTarget.entries()).map(([tid, items]) => ({
+      target_id: tid,
+      add_skills: items.filter(([, v]) => v).map(([n]) => n).sort(),
+      remove_skills: items.filter(([, v]) => !v).map(([n]) => n).sort(),
+      prune_managed: false,
+      link_mode: 'auto',
+    }));
     return { changes, link_mode: 'auto' };
-  }, [matrix, pending, baseOn]);
+  }, [stagedKeys, pending]);
 
   const fetchPlan = useCallback(async (reqPayload: Record<string, unknown>, preserveNotice?: string) => {
     lastPlanReq.current = reqPayload;
@@ -294,11 +412,44 @@ export default function App() {
 
   const openPreview = useCallback(() => {
     if (stagedCount === 0) return;
-    const reqPayload = buildPlanRequest();
+    const reqPayload = buildTogglePlanRequest();
     setModal({ type: 'preview' });
     setPlan(null);
     void fetchPlan(reqPayload);
-  }, [stagedCount, buildPlanRequest, fetchPlan]);
+  }, [stagedCount, buildTogglePlanRequest, fetchPlan]);
+
+  const handleSyncOutdated = useCallback(
+    (skillName: string) => {
+      if (!matrix) return;
+      const row = matrix.matrix_rows.find((r) => r.name === skillName);
+      if (!row) return;
+      const driftedIds = new Set(
+        matrix.targets
+          .filter((t) => !t.cloud && row.per_target[t.id]?.status === 'drifted')
+          .map((t) => t.id),
+      );
+      const repIds = storageGroups
+        .filter((g) => g.memberIds.some((id) => driftedIds.has(id)))
+        .map((g) => g.repId);
+      if (repIds.length === 0) {
+        pushToast('所有已安装的应用副本都已是当前版本');
+        return;
+      }
+      const reqPayload = {
+        changes: repIds.map((tid) => ({
+          target_id: tid,
+          update_skills: [skillName],
+          link_mode: 'auto',
+          prune_managed: false,
+        })),
+        link_mode: 'auto',
+      };
+      setModal({ type: 'preview' });
+      setPlan(null);
+      void fetchPlan(reqPayload);
+    },
+    [matrix, storageGroups, fetchPlan, pushToast],
+  );
 
   const applyPlan = useCallback(async () => {
     if (!plan || !lastPlanReq.current) return;
@@ -313,13 +464,12 @@ export default function App() {
       setModal(null);
       if (res.matrix) setMatrix(res.matrix);
       else await refreshMatrix();
-      pushToast('更改已应用', res.txn_id);
+      pushToast('更改已应用', res.txn_id ? { kind: 'switch', txnId: res.txn_id } : undefined);
     } catch (err) {
       if (errorStatus(err) === 409 || errorCode(err) === 'stale_plan') {
-        await fetchPlan(
-          lastPlanReq.current!,
-          '有应用在预览后发生了变化。已为你刷新最新预览，请确认后再应用。',
-        );
+        if (lastPlanReq.current) {
+          await fetchPlan(lastPlanReq.current, '有应用在预览后发生了变化。已刷新最新预览，请确认后再应用。');
+        }
       } else {
         setPlanNotice(`应用未完成：${errorMessage(err)}`);
         await refreshMatrix().catch(() => {});
@@ -329,32 +479,22 @@ export default function App() {
     }
   }, [plan, fetchPlan, pushToast, refreshMatrix]);
 
-  const undoTxn = useCallback(
-    async (txnId: string) => {
-      try {
-        const res = await apiCall<UndoResponse>('POST', '/api/undo', { txn_id: txnId });
-        if (res.matrix) setMatrix(res.matrix);
-        else await refreshMatrix();
-        if (res.undone) pushToast('已撤销上一次更改');
-        else {
-          const n = res.skipped_external_changes?.length ?? 0;
-          pushToast(`已恢复大部分更改（${n} 项因外部修改保留原状）`);
-        }
-      } catch (err) {
-        pushToast(`撤销未完成：${errorMessage(err)}`);
-      }
-    },
-    [pushToast, refreshMatrix],
-  );
-
   const libraryNames = useMemo(() => (matrix ? matrix.library.map((s) => s.name) : []), [matrix]);
   const libMap = useMemo(() => {
     const m = new Map<string, MatrixResponse['library'][number]>();
     if (matrix) for (const s of matrix.library) m.set(s.name, s);
     return m;
   }, [matrix]);
-
-  const localTargets = useMemo(() => (matrix ? matrix.targets.filter((t) => !t.cloud) : []), [matrix]);
+  const driftedLibNames = useMemo(() => {
+    if (!matrix) return [] as string[];
+    const set = new Set<string>();
+    for (const r of matrix.matrix_rows) {
+      if (!r.in_library) continue;
+      const hasDrift = storageGroups.some((g) => r.per_target[g.repId]?.status === 'drifted');
+      if (hasDrift) set.add(r.name);
+    }
+    return Array.from(set);
+  }, [matrix, storageGroups]);
 
   if (!matrix || !state) {
     return (
@@ -381,63 +521,151 @@ export default function App() {
     );
   }
 
-  const activeCollection = section.startsWith('col:')
-    ? state.collections.find((c) => `col:${c.name}` === section)
-    : undefined;
-
-  let sectionNames: string[] = [];
-  if (section === 'library') sectionNames = libraryNames;
-  else if (section === 'favorites') sectionNames = libraryNames.filter((n) => favorites.has(n));
-  else if (activeCollection) sectionNames = activeCollection.skills.filter((n) => libMap.has(n));
-
-  const filterTargetId = targetFilter === '-1' || targetFilter === '__manage' ? null : targetFilter;
-
-  const pageTitle =
-    section === 'library' ? '技能库' : section === 'favorites' ? '我的收藏' : activeCollection?.name || '技能库';
-
-  const enabledCountOn = (name: string): number =>
-    localTargets.filter((t) => baseOn(t.id, name)).length;
-  const enabledNamesOn = (name: string): string[] =>
-    localTargets.filter((t) => baseOn(t.id, name)).map((t) => t.label);
-
-  const listFilteredNames = sectionNames.filter((name) => {
-    if (tab === 0) return true;
-    const on = filterTargetId
-      ? isOn(filterTargetId, name)
-      : localTargets.some((t) => isOn(t.id, name));
-    return tab === 1 ? on : !on;
-  });
-
-  const matrixTargetCols = (() => {
-    if (filterTargetId) return matrix.targets.filter((t) => t.id === filterTargetId);
-    return showCloudCols ? matrix.targets : localTargets;
-  })();
-
-  const extraInstalledCount = matrix.matrix_rows.filter((r) => !r.in_library).length;
-  const matrixRows = listFilteredNames
-    .map((n) => ({ name: n, inLibrary: libMap.has(n) }))
-    .concat(
-      view === 'matrix' && tab === 0 && showExtraInstalled
-        ? matrix.matrix_rows
-            .filter((r) => !r.in_library)
-            .map((r) => ({ name: r.name, inLibrary: false }))
-        : [],
-    );
-
   function jump(nextSection: string) {
     setSection(nextSection);
-    setTab(0);
+    setAppTab(0);
+    setLibTab(0);
     setTargetFilter('-1');
+    setOnlyDrift(false);
     setMobileOpen(false);
     setSelectedSkill(null);
   }
 
-  const gridCols = `minmax(190px, 1fr) repeat(${Math.max(1, matrixTargetCols.length)}, 110px)`;
-  const gridMinWidth = `${210 + Math.max(1, matrixTargetCols.length) * 110}px`;
+  const openEditor = (name: string) => {
+    requestNavigation(() => {
+      setSelectedSkill(null);
+      setModal(null);
+      setEditingSkill(name);
+      setMobileOpen(false);
+      window.scrollTo(0, 0);
+    });
+  };
+
+  const activeCollection = section.startsWith('col:')
+    ? state.collections.find((c) => `col:${c.name}` === section)
+    : undefined;
+  const isAppPage = section === 'apps';
+  const appTargetId = section.startsWith('app:') ? section.slice(4) : null;
+
+  // Shared row metadata
+  const enabledGroupsFor = (name: string): StorageGroup[] =>
+    storageGroups.filter((g) => baseEnabledInGroup(matrix, g, name));
+  const rowDescription = (name: string): string =>
+    libMap.get(name)?.description || '这个技能尚未添加说明。';
+  const displayNameOf = (name: string): string => aliases[name]?.trim() || name;
+
+  // Library view names & filters (no misleading global 启用/未启用 tabs when 全部应用).
+
+  let sectionNames: string[] = libraryNames;
+  if (section === 'favorites') sectionNames = libraryNames.filter((n) => favorites.has(n));
+  else if (activeCollection) sectionNames = activeCollection.skills.filter((n) => libMap.has(n));
+
+  const filterGroup = targetFilter !== '-1' ? storageGroups.find((g) => g.repId === targetFilter) : undefined;
+  const filterCloudTarget =
+    targetFilter !== '-1' && !filterGroup ? matrix.targets.find((t) => t.id === targetFilter) : undefined;
+
+  let libFiltered = sectionNames.filter((n) => {
+    if (searchText.trim() && !`${n} ${aliases[n] ?? ''} ${rowDescription(n)}`.toLowerCase().includes(searchText.trim().toLowerCase())) {
+      return false;
+    }
+    if (onlyDrift && !driftedLibNames.includes(n)) return false;
+    if (filterGroup) {
+      const on = isOn(filterGroup.repId, n);
+      if (libTab === 1) return on;
+      if (libTab === 2) return !on;
+    } else if (filterCloudTarget) {
+      const on = isOn(filterCloudTarget.id, n);
+      if (libTab === 1) return on;
+      if (libTab === 2) return !on;
+    }
+    return true;
+  });
+
+  libFiltered = [...libFiltered].sort((a, b) => {
+    if (sortBy === 'apps') {
+      const d = enabledGroupsFor(b).length - enabledGroupsFor(a).length;
+      if (d !== 0) return d;
+    }
+    return displayNameOf(a).localeCompare(displayNameOf(b), 'zh-Hans-CN');
+  });
+
+  const filterTargetLabel = filterGroup?.label || filterCloudTarget?.label || '';
+
+  // Apps page data
+  const groupForAppId = appTargetId ? storageGroups.find((g) => g.repId === appTargetId) : undefined;
+  const cloudTargetForAppId =
+    appTargetId && !groupForAppId ? matrix.targets.find((t) => t.id === appTargetId) : undefined;
+  const activeAppLabel = groupForAppId?.label || cloudTargetForAppId?.label || '';
+  const activeAppTargetId = groupForAppId?.repId || cloudTargetForAppId?.id || '';
+
+  const appSkillNames = libraryNames.filter((n) => {
+    const on = activeAppTargetId ? baseOn(activeAppTargetId, n) : false;
+    if (appTab === 1 && !on) return false;
+    if (appTab === 2 && on) return false;
+    if (searchText.trim() && !`${n} ${aliases[n] ?? ''} ${rowDescription(n)}`.toLowerCase().includes(searchText.trim().toLowerCase())) {
+      return false;
+    }
+    return true;
+  });
+
+  const nonLibraryOnApp = appTargetId
+    ? matrix.matrix_rows
+        .filter((r) => !r.in_library && cellMounted(r.per_target[appTargetId]))
+        .map((r) => r.name)
+    : [];
+
+  const matrixCols = (() => {
+    const groups = filterGroup
+      ? storageGroups.filter((g) => g.repId === filterGroup.repId)
+      : targetFilter !== '-1' && filterCloudTarget
+        ? []
+        : storageGroups;
+    const cloudExtras =
+      filterCloudTarget ? [filterCloudTarget] : showCloudCols ? matrix.targets.filter((t) => t.cloud) : [];
+    return [
+      ...groups.map((g) => ({ key: g.repId, label: g.label, sub: g.subLabels.length > 0 ? '共享目录' : '', cloud: false })),
+      ...cloudExtras.map((t) => ({ key: t.id, label: t.label, sub: '导出暂存', cloud: true })),
+    ];
+  })();
+
+  const matrixRows = libFiltered
+    .map((n) => ({ name: n, inLibrary: libMap.has(n) }))
+    .concat(
+      view === 'matrix' && showExtraInstalled
+        ? matrix.matrix_rows.filter((r) => !r.in_library).map((r) => ({ name: r.name, inLibrary: false }))
+        : [],
+    );
+
+  const gridCols = `minmax(190px, 1fr) repeat(${Math.max(1, matrixCols.length)}, 112px)`;
+  const gridMinWidth = `${210 + Math.max(1, matrixCols.length) * 112}px`;
+
+  const pageTitle = editingSkill
+    ? `编辑 · ${displayNameOf(editingSkill)}`
+    : isAppPage
+      ? '应用'
+      : appTargetId
+        ? activeAppLabel
+        : section === 'favorites'
+          ? '我的收藏'
+          : activeCollection
+            ? activeCollection.name
+            : '技能库';
 
   const toggleSidebar = () => {
     if (window.matchMedia('(max-width: 760px)').matches) setMobileOpen((o) => !o);
     else setClosedDesktop((c) => !c);
+  };
+
+  const onEditorKeyDownList = (e: React.KeyboardEvent<HTMLElement>) => {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    const container = listRef.current;
+    if (!container) return;
+    const items = Array.from(container.querySelectorAll<HTMLElement>('.row .desc'));
+    const idx = items.indexOf(document.activeElement as HTMLElement);
+    if (idx < 0) return;
+    e.preventDefault();
+    const nextIdx = e.key === 'ArrowDown' ? Math.min(items.length - 1, idx + 1) : Math.max(0, idx - 1);
+    items[nextIdx]?.focus();
   };
 
   return (
@@ -470,22 +698,26 @@ export default function App() {
           <button
             type="button"
             className={section === 'library' ? 'sel' : ''}
-            onClick={() => jump('library')}
+            onClick={() => requestNavigation(() => jump('library'))}
           >
             <Icon name="lib" />
             <span className="nav-label">技能库</span>
           </button>
           <button
             type="button"
+            className={section === 'apps' || section.startsWith('app:') ? 'sel' : ''}
+            onClick={() => requestNavigation(() => jump('apps'))}
+          >
+            <Icon name="box" />
+            <span className="nav-label">应用</span>
+          </button>
+          <button
+            type="button"
             className={section === 'favorites' ? 'sel' : ''}
-            onClick={() => jump('favorites')}
+            onClick={() => requestNavigation(() => jump('favorites'))}
           >
             <Icon name="star" />
             <span className="nav-label">我的收藏</span>
-          </button>
-          <button type="button" onClick={() => setModal({ type: 'targets' })}>
-            <Icon name="box" />
-            <span className="nav-label">应用与目录</span>
           </button>
           <h3>
             <span>分组</span>
@@ -493,7 +725,7 @@ export default function App() {
               type="button"
               className="icon"
               aria-label="新建分组"
-              title="新建分组"
+              title="新建分组（用于给技能归类）"
               onClick={() => setModal({ type: 'collection' })}
             >
               <Icon name="plus" />
@@ -506,7 +738,7 @@ export default function App() {
                 type="button"
                 key={c.name}
                 className={section === key ? 'sel' : ''}
-                onClick={() => jump(key)}
+                onClick={() => requestNavigation(() => jump(key))}
                 title={c.description || c.name}
               >
                 <Icon name="folder" />
@@ -516,6 +748,15 @@ export default function App() {
           })}
         </nav>
         <footer>
+          <button type="button" className="nav-row sidebar-foot-btn" onClick={() => setModal({ type: 'history' })}>
+            <Icon name="undo" />
+            <span>最近变更</span>
+          </button>
+          <button type="button" className="nav-row sidebar-foot-btn" onClick={() => setModal({ type: 'settings' })}>
+            <Icon name="gear" />
+            <span>设置</span>
+            <small className="foot-kbd">Ctrl ,</small>
+          </button>
           <div className="line account">
             <span className="avatar">O</span>
             <div>
@@ -527,7 +768,7 @@ export default function App() {
       </aside>
 
       <main>
-        <div className="wrap">
+        <div className={`wrap${editingSkill ? ' editor-wrap' : ''}`}>
           <div className="topbar-strip">
             <div className="topbar-left">
               <button
@@ -556,7 +797,7 @@ export default function App() {
                 className="icon"
                 aria-label="切换深浅色"
                 title={dark ? '切换为浅色模式' : '切换为深色模式'}
-                onClick={() => setDark((d) => !d)}
+                onClick={() => updatePrefs({ themeMode: dark ? 'light' : 'dark' })}
               >
                 <Icon name={dark ? 'sun' : 'moon'} />
               </button>
@@ -571,251 +812,491 @@ export default function App() {
               </button>
             </div>
           </div>
-          <header className="topbar">
-            <h1>
-              {pageTitle}
-              <small>{view === 'matrix' ? matrixRows.length : listFilteredNames.length}</small>
-            </h1>
-            <div className="group" style={{ gap: 3 }}>
-              <button
-                type="button"
-                className={`icon${view === 'list' ? ' sel' : ''}`}
-                title="列表视图"
-                aria-label="列表视图"
-                onClick={() => setView('list')}
-              >
-                <Icon name="list" />
-              </button>
-              <button
-                type="button"
-                className={`icon${view === 'matrix' ? ' sel' : ''}`}
-                title="矩阵视图"
-                aria-label="矩阵视图"
-                onClick={() => setView('matrix')}
-              >
-                <Icon name="grid" />
-              </button>
-            </div>
-          </header>
 
-          <div className="tools">
-            <div className="group">
-              {['全部', '已启用', '未启用'].map((label, i) => (
-                <button
-                  type="button"
-                  key={label}
-                  className={`tab${tab === i ? ' sel' : ''}`}
-                  onClick={() => setTab(i)}
-                >
-                  {label}
+          {editingSkill ? (
+            <EditorPage
+              ref={editorRef}
+              skillName={editingSkill}
+              matrix={matrix}
+              defaultSplit={prefs.editorSplit}
+              onBack={() => requestNavigation(() => setEditingSkill(null))}
+              onMatrixChange={setMatrix}
+              onOpenVersions={(name) => setModal({ type: 'versions', name })}
+              onSyncOutdated={handleSyncOutdated}
+              onNotify={(msg, undo) =>
+                pushToast(
+                  msg,
+                  undo ? { kind: 'skill', backupId: undo.backupId, name: undo.name } : undefined,
+                )
+              }
+              externalPackage={externalPackage}
+              alias={aliases[editingSkill] ?? ''}
+              onAliasChange={(v) => handleAliasChange(editingSkill, v)}
+            />
+          ) : isAppPage ? (
+            <>
+              <header className="topbar">
+                <h1>
+                  应用<small>{storageGroups.length}</small>
+                </h1>
+                <button type="button" className="primary" onClick={() => setModal({ type: 'targets' })}>
+                  <Icon name="plus" />
+                  添加应用
                 </button>
-              ))}
-            </div>
-            <div className="group">
-              <label className="filter">
-                <select
-                  aria-label="筛选应用"
-                  value={targetFilter}
-                  onChange={(e) => {
-                    if (e.target.value === '__manage') setModal({ type: 'targets' });
-                    else setTargetFilter(e.target.value);
-                  }}
-                >
-                  <option value="-1">全部应用</option>
-                  {matrix.targets.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.cloud ? `${t.label}（云端）` : t.label}
-                    </option>
-                  ))}
-                  <option value="__manage">管理应用与目录…</option>
-                </select>
-                <Icon name="down" />
-              </label>
-            </div>
-          </div>
-
-          {view === 'list' ? (
-            <section
-              aria-label="技能列表"
-              ref={listRef}
-              onKeyDown={(e) => {
-                if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
-                const container = listRef.current;
-                if (!container) return;
-                const items = Array.from(container.querySelectorAll<HTMLElement>('.row .desc'));
-                const idx = items.indexOf(document.activeElement as HTMLElement);
-                if (idx < 0) return;
-                e.preventDefault();
-                const nextIdx = e.key === 'ArrowDown' ? Math.min(items.length - 1, idx + 1) : Math.max(0, idx - 1);
-                items[nextIdx]?.focus();
-              }}
-            >
-              {listFilteredNames.length > 0 ? (
-                listFilteredNames.map((name) => {
-                  const lib = libMap.get(name);
-                  const desc = lib?.description || '这个技能尚未添加说明。';
-                  const fav = favorites.has(name);
-                  const countLabel = filterTargetId
-                    ? isOn(filterTargetId, name)
-                      ? '已启用'
-                      : '未启用'
-                    : enabledCountOn(name)
-                      ? `${enabledCountOn(name)} 个应用`
-                      : '未启用';
-                  const infoTargets = filterTargetId
-                    ? matrix.targets.find((t) => t.id === filterTargetId)?.label ?? ''
-                    : enabledNamesOn(name).join('、');
+              </header>
+              <p className="hint page-intro">
+                普通用户最常想的是「给某个应用加上或关掉一个技能」。进入某个应用即可看到明确属于它的开关。
+              </p>
+              <section aria-label="本机应用列表" style={{ marginTop: 12 }}>
+                {storageGroups.map((g) => {
+                  const enabledN = libraryNames.filter((n) => baseEnabledInGroup(matrix, g, n)).length;
+                  const driftN = libraryNames.filter((n) => matrix.matrix_rows.find((r) => r.name === n)?.per_target[g.repId]?.status === 'drifted').length;
                   return (
                     <div
-                      className={`row${selectedSkill === name ? ' is-selected' : ''}`}
-                      key={name}
-                      data-skill={name}
-                      onClick={() => setSelectedSkill(name)}
+                      className="row"
+                      key={g.key}
+                      data-app={g.repId}
+                      onClick={() => jump(`app:${g.repId}`)}
                     >
-                      <Icon name={skillIcon(name)} className="sk" />
+                      <Icon name="box" className="sk" />
                       <button
                         type="button"
                         className="desc"
                         onClick={(e) => {
                           e.stopPropagation();
-                          setSelectedSkill(name);
+                          jump(`app:${g.repId}`);
                         }}
                       >
-                        <b>{name}</b>
-                        <small>{desc}</small>
+                        <b>{g.label}</b>
+                        <small>
+                          已启用 {enabledN} 个技能
+                          {g.sharedNote ? ` · ${g.sharedNote}` : ''}
+                          {driftN > 0 ? ` · ${driftN} 项版本与库不同` : ''}
+                        </small>
                       </button>
-                      <button
-                        type="button"
-                        aria-label={`收藏 ${name}`}
-                        aria-pressed={fav}
-                        className={`icon fav${fav ? ' on' : ''}`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          toggleFavorite(name);
-                        }}
-                      >
-                        <Icon name="star" />
-                      </button>
-                      <span className="count" title={infoTargets}>
-                        {countLabel}
+                      <span className="count">
+                        管理
                         <Icon name="next" />
                       </span>
                     </div>
                   );
-                })
-              ) : (
-                <div className="empty">
-                  {section === 'favorites'
-                    ? '还没有收藏技能。把鼠标移到技能行上点击星标即可收藏。'
-                    : '这里暂时没有符合条件的技能。'}
-                </div>
-              )}
-            </section>
-          ) : (
-            <section className="grid" aria-label="技能矩阵">
-              <div className="matrix-head" style={{ gridTemplateColumns: gridCols, minWidth: gridMinWidth }}>
-                <span>技能</span>
-                {matrixTargetCols.map((t) => (
-                  <span key={t.id}>{t.label}</span>
-                ))}
+                })}
+              </section>
+
+              {matrix.targets.some((t) => t.cloud) ? (
+                <>
+                  <h3 className="apps-subhead">云端导出（暂存目录，不代表网页端已生效）</h3>
+                  {matrix.targets
+                    .filter((t) => t.cloud)
+                    .map((t) => (
+                      <div className="row" key={t.id} data-app={t.id} onClick={() => jump(`app:${t.id}`)}>
+                        <Icon name="export" className="sk" />
+                        <button
+                          type="button"
+                          className="desc"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            jump(`app:${t.id}`);
+                          }}
+                        >
+                          <b>{t.label}</b>
+                          <small>已暂存 {t.mounted_count} 个导出 · 上传后需在网页端确认</small>
+                        </button>
+                        <span className="count">
+                          查看
+                          <Icon name="next" />
+                        </span>
+                      </div>
+                    ))}
+                </>
+              ) : null}
+            </>
+          ) : appTargetId ? (
+            <>
+              <div className="group" style={{ marginBottom: 10 }}>
+                <button type="button" className="link-btn" onClick={() => jump('apps')}>
+                  ← 返回应用列表
+                </button>
               </div>
-              {matrixRows.length > 0 ? (
-                matrixRows.map(({ name, inLibrary }) => {
-                  const lib = libMap.get(name);
-                  return (
-                    <div
-                      className="matrix-row"
-                      data-skill={name}
-                      key={name}
-                      style={{ gridTemplateColumns: gridCols, minWidth: gridMinWidth }}
+              <header className="topbar">
+                <h1>
+                  {activeAppLabel}
+                  <small>
+                    {libraryNames.filter((n) => baseOn(activeAppTargetId, n)).length} / {libraryNames.length}
+                  </small>
+                </h1>
+              </header>
+              <p className="hint page-intro">
+                {cloudTargetForAppId
+                  ? '这里是云端导出暂存目录。开关只写入本地暂存副本（自动备份可撤销），不会自动上传到网页应用。'
+                  : `${groupForAppId?.sharedNote ? `${groupForAppId.sharedNote}，这里的开关同时影响共用它的应用。` : ''}开关直接生效并自动备份；停用只解除这里的挂载（原件移入本地备份可恢复，链接源文件不受影响）。`}
+              </p>
+              <div className="tools">
+                <div className="group">
+                  {['全部', '已启用', '未启用'].map((label, i) => (
+                    <button
+                      type="button"
+                      key={label}
+                      className={`tab${appTab === i ? ' sel' : ''}`}
+                      onClick={() => setAppTab(i)}
                     >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  className="inline-search"
+                  value={searchText}
+                  onChange={(e) => setSearchText(e.target.value)}
+                  placeholder="搜索"
+                  aria-label="应用内搜索技能"
+                />
+              </div>
+              <section aria-label={`${activeAppLabel} 技能开关`}>
+                {appSkillNames.map((name) => {
+                  const on = isOn(activeAppTargetId, name);
+                  const cell = matrix.matrix_rows.find((r) => r.name === name)?.per_target[activeAppTargetId];
+                  return (
+                    <div className="row app-switch-row" key={name} data-skill={name}>
+                      <Icon name={skillIcon(name)} className="sk" />
+                      <button type="button" className="desc" onClick={() => setSelectedSkill(name)}>
+                        <b title={name}>{displayNameOf(name)}</b>
+                        <small>{rowDescription(name)}</small>
+                      </button>
+                      {cell?.status === 'drifted' ? <span className="row-note muted">与库版本不同</span> : null}
+                      <Switch checked={on} label={displayNameOf(name)} onChange={() => void handleSingleToggle(activeAppTargetId, name)} />
                       <button
                         type="button"
-                        className="matrix-skill"
-                        onClick={() => setSelectedSkill(name)}
-                        title={lib?.description || name}
+                        className="icon row-edit-btn always-visible"
+                        aria-label={`编辑 ${name}`}
+                        title="编辑技能内容"
+                        onClick={() => openEditor(name)}
                       >
-                        <b style={{ fontWeight: 600 }}>{name}</b>
-                        {!inLibrary ? <small>仅本机安装，未加入技能库</small> : null}
+                        <Icon name="pen" />
                       </button>
-                      {matrixTargetCols.map((t) => {
-                        const on = isOn(t.id, name);
-                        const staged = isStaged(t.id, name);
-                        return (
-                          <button
-                            type="button"
-                            key={t.id}
-                            className={`cell${on ? ' active' : ''}${staged ? ' staged' : ''}`}
-                            aria-label={`${name} 在 ${t.label}`}
-                            aria-pressed={on}
-                            title={`${name} · ${t.label}（点击切换，预览后生效）`}
-                            onClick={() => togglePending(t.id, name)}
-                          >
-                            <Icon name={on ? 'yes' : 'no'} />
-                          </button>
-                        );
-                      })}
                     </div>
                   );
-                })
-              ) : (
-                <div className="empty">这里暂时没有符合条件的技能</div>
-              )}
-              <p className="matrix-foot">
-                勾选表示已启用。点击方格只加入待变更，预览确认后才会写入磁盘。
-                {matrix.summary.updates_pending > 0
-                  ? ` 有 ${matrix.summary.updates_pending} 个技能在某些应用中的版本与技能库不同。`
-                  : ''}
-              </p>
-              <div className="group" style={{ gap: 18, flexWrap: 'wrap' }}>
-                <button type="button" className="link-btn" onClick={() => setShowCloudCols((s) => !s)}>
-                  {showCloudCols ? '隐藏云端导出列' : '显示云端导出列'}
-                </button>
-                {extraInstalledCount > 0 ? (
-                  <button type="button" className="link-btn" onClick={() => setShowExtraInstalled((s) => !s)}>
-                    {showExtraInstalled ? '隐藏未加入技能库的本机项' : `查看本机未入库的 ${extraInstalledCount} 项`}
+                })}
+              </section>
+              {nonLibraryOnApp.length > 0 ? (
+                <details style={{ marginTop: 20 }}>
+                  <summary>仅安装在此应用、未加入技能库的 {nonLibraryOnApp.length} 项</summary>
+                  <p className="muted detail-small-note">关闭只解除它们在该应用目录中的存在（移入本地备份），不会影响其他目录。</p>
+                  {nonLibraryOnApp.map((name) => (
+                    <div className="entry" key={name}>
+                      <span>{name}</span>
+                      <Switch
+                        checked={true}
+                        label={`停用 ${name}`}
+                        onChange={() => void handleSingleToggle(activeAppTargetId, name)}
+                      />
+                    </div>
+                  ))}
+                </details>
+              ) : null}
+            </>
+          ) : (
+            <>
+              <header className="topbar">
+                <h1>
+                  {pageTitle}
+                  <small>{view === 'matrix' ? matrixRows.length : libFiltered.length}</small>
+                </h1>
+                <div className="group" style={{ gap: 3 }}>
+                  <button
+                    type="button"
+                    className={`icon${view === 'list' ? ' sel' : ''}`}
+                    title="列表视图"
+                    aria-label="列表视图"
+                    onClick={() => updatePrefs({ defaultView: 'list' })}
+                  >
+                    <Icon name="list" />
                   </button>
-                ) : null}
-              </div>
-            </section>
-          )}
+                  <button
+                    type="button"
+                    className={`icon${view === 'matrix' ? ' sel' : ''}`}
+                    title="矩阵视图"
+                    aria-label="矩阵视图"
+                    onClick={() => updatePrefs({ defaultView: 'matrix' })}
+                  >
+                    <Icon name="grid" />
+                  </button>
+                </div>
+              </header>
 
-          {view === 'list' && activeCollection ? (
-            <div className="group" style={{ marginTop: 20, justifyContent: 'space-between', display: 'flex' }}>
-              <span className="hint" style={{ marginTop: 0 }}>
-                {activeCollection.description || '分组保存在本地配置文件中，不会移动或复制技能目录。'}
-              </span>
-              <button
-                type="button"
-                className="link-btn"
-                onClick={async () => {
-                  try {
-                    await apiCall('POST', '/api/collections/delete', { name: activeCollection.name });
-                    jump('library');
-                    await refreshAll();
-                    pushToast('已删除分组（技能文件未改动）');
-                  } catch (err) {
-                    pushToast(`删除分组失败：${errorMessage(err)}`);
-                  }
-                }}
-              >
-                删除分组
-              </button>
-            </div>
-          ) : null}
+              <div className="tools">
+                {targetFilter !== '-1' ? (
+                  <div className="group">
+                    <span className="muted scoped-label">在 {filterTargetLabel} 中：</span>
+                    {['全部', '已启用', '未启用'].map((label, i) => (
+                      <button
+                        type="button"
+                        key={label}
+                        className={`tab${libTab === i ? ' sel' : ''}`}
+                        onClick={() => setLibTab(i)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="group">
+                    <input
+                      className="inline-search"
+                      value={searchText}
+                      onChange={(e) => setSearchText(e.target.value)}
+                      placeholder="搜索技能"
+                      aria-label="筛选技能列表"
+                    />
+                    <select
+                      className="sort-select"
+                      aria-label="排序方式"
+                      value={sortBy}
+                      onChange={(e) => setSortBy(e.target.value as 'name' | 'apps')}
+                    >
+                      <option value="name">按名称</option>
+                      <option value="apps">按应用数</option>
+                    </select>
+                  </div>
+                )}
+                <div className="group">
+                  <label className="filter">
+                    <select
+                      aria-label="筛选应用"
+                      value={targetFilter}
+                      onChange={(e) => {
+                        setTargetFilter(e.target.value);
+                        setLibTab(0);
+                      }}
+                    >
+                      <option value="-1">全部应用</option>
+                      {storageGroups.map((g) => (
+                        <option key={g.key} value={g.repId}>
+                          {g.label}
+                        </option>
+                      ))}
+                      {matrix.targets
+                        .filter((t) => t.cloud)
+                        .map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.label}（云端导出）
+                          </option>
+                        ))}
+                    </select>
+                    <Icon name="down" />
+                  </label>
+                </div>
+              </div>
+
+              {view === 'list' && (driftedLibNames.length > 0 || onlyDrift) ? (
+                <div className="anomaly-bar">
+                  <span>
+                    {driftedLibNames.length > 0
+                      ? `${driftedLibNames.length} 个技能在部分应用中的版本与技能库不同`
+                      : '已筛选出版本不同的技能'}
+                  </span>
+                  <button type="button" className="link-btn" onClick={() => setOnlyDrift((d) => !d)}>
+                    {onlyDrift ? '显示全部' : '查看这些技能'}
+                  </button>
+                </div>
+              ) : null}
+
+              {view === 'list' ? (
+                <section aria-label="技能列表" ref={listRef} onKeyDown={onEditorKeyDownList}>
+                  {libFiltered.length > 0 ? (
+                    libFiltered.map((name) => {
+                      const fav = favorites.has(name);
+                      const enabledGroups = enabledGroupsFor(name);
+                      const countLabel =
+                        targetFilter !== '-1'
+                          ? filterGroup
+                            ? isOn(filterGroup.repId, name)
+                              ? '已启用'
+                              : '未启用'
+                            : isOn(targetFilter, name)
+                              ? '已暂存'
+                              : '未暂存'
+                          : enabledGroups.length
+                            ? `${enabledGroups.length} 个应用`
+                            : '未安装';
+                      const infoTargets =
+                        targetFilter !== '-1' ? filterTargetLabel : enabledGroups.map((g) => g.label).join('、');
+                      return (
+                        <div
+                          className={`row${selectedSkill === name ? ' is-selected' : ''}`}
+                          key={name}
+                          data-skill={name}
+                          onClick={() => setSelectedSkill(name)}
+                        >
+                          <Icon name={skillIcon(name)} className="sk" />
+                          <button
+                            type="button"
+                            className="desc"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedSkill(name);
+                            }}
+                          >
+                            <b title={name}>{displayNameOf(name)}</b>
+                            <small>{rowDescription(name)}</small>
+                          </button>
+                          {prefs.developerDetails ? (
+                            <span className="muted dev-tok-hint mono">
+                              ~{libMap.get(name)?.est_desc_tokens ?? 0} tok
+                            </span>
+                          ) : null}
+                          <button
+                            type="button"
+                            className="icon row-edit-btn"
+                            aria-label={`编辑 ${name}`}
+                            title="编辑技能内容"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openEditor(name);
+                            }}
+                          >
+                            <Icon name="pen" />
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`收藏 ${name}`}
+                            aria-pressed={fav}
+                            className={`icon fav${fav ? ' on' : ''}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleFavorite(name);
+                            }}
+                          >
+                            <Icon name="star" />
+                          </button>
+                          <span className="count" title={infoTargets}>
+                            {countLabel}
+                            <Icon name="next" />
+                          </span>
+                        </div>
+                      );
+                    })
+                  ) : (
+                    <div className="empty">
+                      {section === 'favorites'
+                        ? '还没有收藏技能。把鼠标移到技能行上点击星标即可收藏。'
+                        : '没有符合条件的技能。'}
+                    </div>
+                  )}
+                </section>
+              ) : (
+                <section className="grid" aria-label="技能矩阵">
+                  <div className="matrix-head" style={{ gridTemplateColumns: gridCols, minWidth: gridMinWidth }}>
+                    <span>技能</span>
+                    {matrixCols.map((c) => (
+                      <span key={c.key}>
+                        {c.label}
+                        {c.sub ? <small className="matrix-col-sub">{c.sub}</small> : null}
+                      </span>
+                    ))}
+                  </div>
+                  {matrixRows.length > 0 ? (
+                    matrixRows.map(({ name, inLibrary }) => {
+                      const lib = libMap.get(name);
+                      return (
+                        <div
+                          className="matrix-row"
+                          data-skill={name}
+                          key={name}
+                          style={{ gridTemplateColumns: gridCols, minWidth: gridMinWidth }}
+                        >
+                          <button
+                            type="button"
+                            className="matrix-skill"
+                            onClick={() => setSelectedSkill(name)}
+                            title={lib?.description || name}
+                          >
+                            <b style={{ fontWeight: 600 }}>{displayNameOf(name)}</b>
+                            {!inLibrary ? <small>仅本机安装，未加入技能库</small> : null}
+                          </button>
+                          {matrixCols.map((c) => {
+                            const on = isOn(c.key, name);
+                            const staged = isStaged(c.key, name);
+                            return (
+                              <button
+                                type="button"
+                                key={c.key}
+                                className={`cell${on ? ' active' : ''}${staged ? ' staged' : ''}`}
+                                aria-label={`${name} 在 ${c.label}`}
+                                aria-pressed={on}
+                                title={`${name} · ${c.label}（批量变更需预览后应用）`}
+                                onClick={() => togglePending(c.key, name)}
+                              >
+                                <Icon name={on ? 'yes' : 'no'} />
+                              </button>
+                            );
+                          })}
+                        </div>
+                      );
+                    })
+                  ) : (
+                    <div className="empty">这里暂时没有符合条件的技能</div>
+                  )}
+                  <p className="matrix-foot">
+                    矩阵为批量模式：勾选只记录你的开关意图（不动其他技能），预览确认后才一次性写入。
+                    共 {storageGroups.length} 个本地物理存储目录（共用目录已合并）。
+                  </p>
+                  <div className="group" style={{ gap: 18, flexWrap: 'wrap' }}>
+                    <button type="button" className="link-btn" onClick={() => setShowCloudCols((s) => !s)}>
+                      {showCloudCols ? '隐藏云端导出列' : '显示云端导出列'}
+                    </button>
+                    {matrix.matrix_rows.some((r) => !r.in_library) ? (
+                      <button type="button" className="link-btn" onClick={() => setShowExtraInstalled((s) => !s)}>
+                        {showExtraInstalled ? '隐藏未加入技能库的本机项' : '查看未加入技能库的本机项'}
+                      </button>
+                    ) : null}
+                  </div>
+                </section>
+              )}
+
+              {activeCollection ? (
+                <div className="group" style={{ marginTop: 20, justifyContent: 'space-between', display: 'flex' }}>
+                  <span className="hint" style={{ marginTop: 0 }}>
+                    {activeCollection.description || '分组用于给技能归类，不会改变它们在各应用中的启用状态。'}
+                  </span>
+                  <button
+                    type="button"
+                    className="link-btn"
+                    onClick={async () => {
+                      try {
+                        await apiCall('POST', '/api/collections/delete', { name: activeCollection.name });
+                        requestNavigation(() => jump('library'));
+                        await refreshAll();
+                        pushToast('已删除分组（技能文件未改动）');
+                      } catch (err) {
+                        pushToast(`删除分组失败：${errorMessage(err)}`);
+                      }
+                    }}
+                  >
+                    删除分组
+                  </button>
+                </div>
+              ) : null}
+            </>
+          )}
         </div>
       </main>
 
-      {selectedSkill ? (
+      {selectedSkill && !editingSkill ? (
         <DetailDrawer
           name={selectedSkill}
           matrix={matrix}
           isOn={isOn}
-          isStaged={isStaged}
-          onToggle={togglePending}
+          onToggleSwitch={(targetId, skillName) => void handleSingleToggle(targetId, skillName)}
+          togglingKey={togglingKey}
           isFavorite={favorites.has(selectedSkill)}
           onToggleFavorite={() => toggleFavorite(selectedSkill)}
+          onEdit={openEditor}
           onExport={(skillName) => setModal({ type: 'export', initialSkill: skillName })}
+          onOpenVersions={(skillName) => setModal({ type: 'versions', name: skillName })}
+          alias={aliases[selectedSkill] ?? ''}
+          onAliasChange={(v) => handleAliasChange(selectedSkill, v)}
+          developerDetails={prefs.developerDetails}
           onClose={() => closeDetail()}
         />
       ) : null}
@@ -823,7 +1304,7 @@ export default function App() {
       {stagedCount > 0 ? (
         <div className="stage-dock" role="region" aria-label="待应用的更改">
           <span className="dock-count">{stagedCount} 项待变更</span>
-          <span className="dock-sub">涉及 {stagedTargetCount} 个应用</span>
+          <span className="dock-sub">涉及 {stagedTargetCount} 个存储目录</span>
           <div className="group" style={{ gap: 6 }}>
             <button type="button" className="secondary-btn" onClick={() => setPending({})}>
               放弃
@@ -833,6 +1314,45 @@ export default function App() {
             </button>
           </div>
         </div>
+      ) : null}
+
+      {modal?.type === 'unsaved' ? (
+        <Modal title="有未保存的修改" onClose={() => setModal(null)}>
+          <p className="dialog-desc">当前编辑器里还有未保存的更改。直接离开会丢失这些草稿。</p>
+          <div className="confirm" style={{ justifyContent: 'space-between' }}>
+            <button type="button" className="secondary-btn" onClick={() => setModal(null)}>
+              继续编辑
+            </button>
+            <div className="group">
+              <button
+                type="button"
+                className="secondary-btn"
+                onClick={() => {
+                  editorRef.current?.discard();
+                  const action = modal.action;
+                  setModal(null);
+                  action();
+                }}
+              >
+                放弃修改
+              </button>
+              <button
+                type="button"
+                className="primary"
+                onClick={async () => {
+                  const ok = await editorRef.current?.save();
+                  if (ok) {
+                    const action = modal.action;
+                    setModal(null);
+                    action();
+                  }
+                }}
+              >
+                保存并离开
+              </button>
+            </div>
+          </div>
+        </Modal>
       ) : null}
 
       {modal?.type === 'preview' ? (
@@ -850,29 +1370,30 @@ export default function App() {
       {modal?.type === 'new-skill' ? (
         <NewSkillDialog
           onClose={() => setModal(null)}
-          onCreated={async (created) => {
+          onCreated={async (created, existingMatrix) => {
             setModal(null);
             setSection('library');
-            setTab(0);
-            setTargetFilter('-1');
-            await refreshAll();
-            setSelectedSkill(created);
-            pushToast(`已创建技能 ${created}`);
+            setSelectedSkill(null);
+            if (existingMatrix) {
+              setMatrix(existingMatrix);
+              await refreshAll();
+            } else {
+              await refreshAll();
+            }
+            openEditor(created);
+            pushToast(existingMatrix ? `已导入技能 ${created}` : `已创建技能 ${created}，开始编写吧`);
           }}
         />
       ) : null}
 
       {modal?.type === 'collection' ? (
         <NewCollectionDialog
-          defaultSkills={listFilteredNames.length > 0 ? listFilteredNames.filter((n) => libMap.has(n)) : libraryNames}
+          defaultSkills={libFiltered.length > 0 ? libFiltered.filter((n) => libMap.has(n)) : libraryNames}
           onClose={() => setModal(null)}
           onSaved={async (name) => {
             setModal(null);
             await refreshAll();
             setSection(`col:${name}`);
-            setTab(0);
-            setTargetFilter('-1');
-            setSelectedSkill(null);
             pushToast('已保存分组');
           }}
         />
@@ -883,7 +1404,55 @@ export default function App() {
       ) : null}
 
       {modal?.type === 'targets' ? (
-        <TargetsDialog matrix={matrix} state={state} onClose={() => setModal(null)} onChanged={refreshAll} />
+        <TargetsDialog
+          matrix={matrix}
+          state={state}
+          onClose={() => setModal(null)}
+          onChanged={refreshAll}
+        />
+      ) : null}
+
+      {modal?.type === 'settings' ? (
+        <SettingsDialog
+          prefs={prefs}
+          onChangePrefs={updatePrefs}
+          matrix={matrix}
+          onClose={() => setModal(null)}
+          onOpenTargets={() => setModal({ type: 'targets' })}
+          onDiscoverTargets={async () => {
+            await apiCall('POST', '/api/targets/discover', {});
+            await refreshAll();
+            pushToast('已完成本机应用目录检查');
+          }}
+          onNotify={(msg) => pushToast(msg)}
+        />
+      ) : null}
+
+      {modal?.type === 'history' ? (
+        <HistoryDialog
+          matrix={matrix}
+          onMatrixChange={setMatrix}
+          onNotify={(msg) => pushToast(msg)}
+          onClose={() => setModal(null)}
+        />
+      ) : null}
+
+      {modal?.type === 'versions' ? (
+        <VersionsDialog
+          name={modal.name}
+          onClose={() => setModal(null)}
+          onRestored={(res: RestorePackageResponse, skillName: string) => {
+            setModal(null);
+            if (res.matrix) setMatrix(res.matrix);
+            if (res.package) setExternalPackage({ seq: Date.now() + Math.random(), pkg: res.package });
+            pushToast(
+              `已恢复所选版本`,
+              res.pre_restore_backup_id
+                ? { kind: 'skill', backupId: res.pre_restore_backup_id, name: skillName }
+                : undefined,
+            );
+          }}
+        />
       ) : null}
 
       {modal?.type === 'search' ? (
@@ -892,20 +1461,27 @@ export default function App() {
           dark={dark}
           view={view}
           onOpenSkill={(name) => {
-            setModal(null);
-            setSelectedSkill(name);
+            requestNavigation(() => {
+              setModal(null);
+              setEditingSkill(null);
+              setSelectedSkill(name);
+            });
           }}
           onAction={(action) => {
             if (action === 'toggle-view') {
-              setView((v) => (v === 'matrix' ? 'list' : 'matrix'));
+              updatePrefs({ defaultView: view === 'matrix' ? 'list' : 'matrix' });
               setModal(null);
             } else if (action === 'toggle-dark') {
-              setDark((d) => !d);
+              updatePrefs({ themeMode: dark ? 'light' : 'dark' });
               setModal(null);
             } else if (action === 'new-skill') {
               setModal({ type: 'new-skill' });
             } else if (action === 'export') {
               setModal({ type: 'export' });
+            } else if (action === 'open-settings') {
+              setModal({ type: 'settings' });
+            } else if (action === 'open-history') {
+              setModal({ type: 'history' });
             } else {
               setModal({ type: 'targets' });
             }
@@ -918,15 +1494,8 @@ export default function App() {
         <div className="toast-wrap" role="status" aria-live="polite">
           <div className="toast" key={toast.id}>
             <span>{toast.text}</span>
-            {toast.txnId ? (
-              <button
-                type="button"
-                onClick={() => {
-                  const id = toast.txnId!;
-                  setToast(null);
-                  void undoTxn(id);
-                }}
-              >
+            {toast.undo ? (
+              <button type="button" onClick={() => handleToastUndo(toast.undo!)}>
                 撤销
               </button>
             ) : null}

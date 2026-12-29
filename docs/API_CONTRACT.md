@@ -135,3 +135,35 @@ Both transports expose identical payloads and error mapping:
 - `POST /api/compat` body `{"skills": [...]}` or `{"collection": "..."}` -> `compiler::compat_report` (`per_skill`, `target_classes`, `degradations`, `note`). Schemas: [EXPORTS.md](EXPORTS.md).
 - `POST /api/export` body `{"format": "skill_zip|plugin_zip|marketplace|markdown", "skills": [...], ...}` -> `compiler::export`. When capability degradations apply and `allow_partial` is not `true`, writes nothing and returns `{"needs_confirmation": true, "degradations": [...], ...}`.
 - `POST /api/export/github` body `{"repo_dir", "format": "claude|codex" (or "marketplace_format"), "plugin_name", "skills": [...], "subdir"?, "commit": true, "push": false, "allow_dirty": false, "commit_message"?}` -> `compiler::publish_git`. `git push` runs only when `push` is `true`.
+
+## Pure toggles, layered libraries and Skill Studio edit routes
+
+### Incremental toggle semantics in `/api/plan` and `/api/apply`
+
+Each change entry supports additive optional arrays `add_skills`, `update_skills` and `remove_skills` (omitted from serialized `selection` when empty so existing `plan_id` values for full-set requests are unchanged):
+
+- When `skills` is omitted (`None`) — **incremental toggle mode**: `add_skills` enables absent/broken skills (already-mounted skills are `unchanged` and **never** overwritten, even if locally drifted), `update_skills` explicitly refreshes named skills to library version, and `remove_skills` removes only named mounted skills. Skills not named in those arrays are excluded from `actions` and `internal_ops` entirely. `summary` counts always equal `actions` counts.
+- When `skills` is an array — **explicit full-set sync mode** (unchanged legacy semantics): aligns library-mounted skills to that list.
+
+`POST /api/toggle` runs plan + apply in one call. Body: `{"target_id", "add_skills"?: [...], "remove_skills"?: [...], "link_mode": "auto"}`. If there are no writes needed it returns `{"noop": true, "txn_id": null, "applied": ..., "matrix": <matrix>}` without creating an empty transaction; otherwise it returns the normal `apply` response (`{"noop": false, "txn_id", "applied", "matrix", ...}`).
+
+### Layered library discovery
+
+`scan_library` searches up to depth 3 below `library_dir` for folders containing `SKILL.md` (skipping hidden dot folders, `node_modules`, `__pycache__`; stopping recursion inside found skill folders; supporting symlink/junction skill directories and deduplicating by leaf skill name deterministically). `LibrarySkill.dir_name` is the relative POSIX path from the library root (so `library_dir.join(dir_name)` resolves nested skills) and `LibrarySkill.name` is the leaf folder skill name matched on targets. `matrix.library[]` also includes `est_desc_tokens` (`ceil(description UTF-8 bytes / 4)` — resident trigger-description estimate, distinct from full `SKILL.md` `est_tokens`).
+
+### Skill package editor and backup history routes
+
+All skill edits resolve the skill by exact `name` (or `dir_name`) from a fresh `scan_library` lookup — never by joining raw user strings into paths. Non-`SKILL.md` file paths in `file_edits` / `remove_files` are validated relative POSIX paths (no leading `/`, no `\\`, no `..`, no dot-prefixed segments, depth ≤ 3, text extensions allowlist, canonical parent verified inside skill directory, symlinks refused). Error codes use existing mappings: `stale_plan` -> `409`, `not_found` -> `404`, `sandbox_violation` -> `403`, `invalid_input` -> `400`.
+
+- `POST /api/skills/read` body `{"name"}` -> `SkillPackage`:
+  `{"name", "dir_name", "description", "body", "extra_frontmatter": ["..."], "snapshot", "est_tokens", "est_desc_tokens", "audit": {"status","errors","warnings","findings"}, "files": [{"path", "size_bytes", "sha256", "kind", "editable", "text", "binary"}], "backups": [{"backup_id", "time_utc", "note"}]}`.
+  Binary files are listed with `binary: true, editable: false, text: null` (never base64-bloated). `snapshot` is the skill tree SHA-256 for optimistic concurrency.
+- `POST /api/skills/save` body:
+  `{"name", "expected_snapshot", "description", "body", "extra_frontmatter"?, "file_edits"?: [{"path", "content"}], "remove_files"?: [...], "note"?: "..."}`
+  - Requires non-empty single-line `description` and `expected_snapshot` equal to current skill tree digest (`stale_plan` otherwise — nothing written on mismatch).
+  - Backs up the entire current skill folder before writing via atomic writes; sets frontmatter `name` to folder leaf name so folder and `name` always match audit rules while preserving `extra_frontmatter` keys.
+  - Returns `{"saved": true, "name", "snapshot", "backup_id", "note"?, "audit", "matrix", "package": <fresh SkillPackage>}`.
+- `POST /api/skills/undo-save` body `{"name", "backup_id"}` -> restores content from that backup entry (`snapshot_before` state); requires current disk snapshot == entry `snapshot_after` (refuses `stale_plan` if edited since) -> `{"restored": true, "backup_id", "snapshot", "matrix", "package"}`.
+- `POST /api/skills/restore` body `{"name", "backup_id"}` -> first creates an automatic safety backup of current state, then restores the chosen backup -> `{"restored": true, "backup_id", "pre_restore_backup_id", "snapshot", "matrix", "package"}`. Calling `/api/skills/undo-save` with `pre_restore_backup_id` immediately undoes the restore because that safety entry's `snapshot_after` is the post-restore hash.
+- `POST /api/skills/import` body `{"source_dir": "<folder with SKILL.md>", "name"?: "kebab-case"}` -> copies an existing skill folder into `<library>/<name>` without moving/deleting the source (staged copy + rename; refuses existing target or nested-inside-library import; sets frontmatter `name` to folder name and includes `LICENSE` fallback) -> `{"imported": true, "name", "matrix", "package"}`.
+- Journal file: `<workspace>/.organon/skill-backups.json` stores **relative** `backup_rel` paths only (never absolute local paths in the file) and is capped at the newest 200 entries.

@@ -6,10 +6,10 @@
 
 Organon is a **tool**, not a bundled skill pack: point it at **your** skill library (a folder of `<skill>/SKILL.md` packages) and your agent harness directories. `examples/` holds small public fixtures for tests; `scripts/make_demo_workspace.py` builds a public demo workspace (only generic fixture skills) with real junctions, per-skill links, drifted copies and cloud staging mirrors.
 
-- **List first, matrix when you need it.** The home view answers three questions per skill — what it is, what it does, how many local apps use it. Click `⊞` for the professional `✓` / `–` matrix. Token counts, hashes, paths and link types live inside detail dialogs, never on the front page.
-- **Local harnesses are verified on disk.** Claude Code, `.agents` (shared), Codex, OpenCode, Gemini CLI — real content hashes and link resolution, not guesses.
-- **Cloud apps are never claimed active before they are.** Claude.ai and ChatGPT export targets are staging mirrors, kept separate from verified local switches until confirmed inside the app.
-- **Capability loss is explicit.** Incompatible scripts or runtimes stop export before any file is written until you explicitly confirm what gets omitted.
+- **Write and edit skills right in the app (Skill Studio).** Edit a skill's trigger description, Markdown instructions and `references/` / `scripts/` text files on a dedicated full-page editor with `编辑 / 分栏 / 预览` modes, Markdown toolbar, `Ctrl+S` save and safe offline preview. Every save creates a local backup you can restore from `版本记录` — and restoring a version backs up the current one first, so restores can be undone too.
+- **Library ≠ Apps.** A skill library is what you *own*; "enabled" only makes sense inside a specific app. The Library home has search, sort, favorites and collections — no misleading global 启用/未启用 tabs. Open the **`应用`** page to toggle skills per harness app (or pick a specific app filter for scoped `已启用 / 未启用`). Shared physical directories (e.g. `claude/skills` junctioned to `.agents/skills`) are merged into one storage unit so counts and physical writes are never doubled.
+- **Pure toggles & risk-proportional interaction.** A switch only turns on/off that skill — never rewrites an unrelated drifted skill into library version. Single switches apply immediately through a backup transaction with one-click **撤销**; batch matrix changes stage into `预览变更` first. Optimistic snapshot checks reject stale applies (`409`).
+- **Local harnesses verified on disk; cloud never overclaimed; capability loss explicit.** Claude Code, `.agents`, Codex, OpenCode, Gemini CLI checked by real content hashes and link resolution. Layered skill libraries (`<pack>/<skill>/SKILL.md`) and symlinked skill folders are discovered up to bounded depth. Cloud targets are export staging mirrors until confirmed inside the app. Incompatible scripts stop export before any file is written.
 
 ![Organon Skill Hub architecture](assets/organon-skills-hub.svg)
 
@@ -19,21 +19,39 @@ Calm, warm, precise — complex underneath, simple on the surface. Both light an
 
 ![Organon dark theme](assets/screenshots/dark-mode.png)
 
-The ten design principles and Organon visual tokens are documented in [docs/DESIGN.md](docs/DESIGN.md). Opening a skill slides out a non-modal detail drawer on the right (closing with `Esc` returns to the clean single column); staged edits gather in a quiet bottom dock with `预览变更` and one-click undo. The two home views:
+The ten design principles and Organon visual tokens are documented in [docs/DESIGN.md](docs/DESIGN.md). Opening a skill slides out a non-modal detail drawer on the right (closing with `Esc` returns to the clean single column); single switches apply immediately with one-click undo, while batch matrix edits gather in a quiet bottom dock with `预览变更`. The two Library views:
 
 | 列表视图（默认首页） | 专业矩阵视图（`⊞` 一键切换） |
 |---|---|
-| 回答「这是什么、有什么用、启用在哪几个应用」；收藏、分组（Collections）与 `Ctrl K` 搜索都在这里。 | 干净的 `✓` / `–` 勾选矩阵，适合批量开关；共享目录、版本差异与云端暂存如实标注、按需查看。 |
+| 回答「这是什么、有什么用、装在几个物理应用目录里」；收藏、分组（Collections）与搜索都在这里。不设全局「已启用/未启用」——启用只相对于具体应用定义。 | 干净的 `✓` / `–` 勾选矩阵，适合批量开关；共享物理目录合并为一列、只写一次，版本差异与云端暂存如实标注。 |
 
 | 专业矩阵（批量勾选） | 右侧非模态详情抽屉（按需展开、Esc 回到单栏） |
 |---|---|
 | ![Professional matrix view](assets/screenshots/hub-matrix.png) | ![Skill detail drawer](assets/screenshots/detail-drawer.png) |
 
+## Apps — enablement belongs to an app, never to the library
+
+A library is what you *own*; whether a skill is "enabled" only makes sense for a specific harness. The **`应用`** page lists each physical storage directory once (`Claude Code` and a `.agents (shared)` junction to the same folder appear as one row, never double-counted), shows how many skills are enabled and how many differ from the library, and opens into a scoped switch list with `全部 / 已启用 / 未启用` filters. Cloud targets (Claude.ai, ChatGPT) are shown separately as local export staging folders — never counted as verified active installs. Single switches take effect immediately via a backed-up transaction and offer one-click **撤销**, plus an explicit note when shared directories mean other harnesses are affected too.
+
+![Apps overview — physical storage units with sharing and version-drift notes](assets/screenshots/apps-view.png)
+
+## Skill Studio — edit, preview, version and sync
+
+Skills are plain `SKILL.md` folders. Open the editor from a row's pencil button, a detail drawer's **编辑** button, or right after **添加技能** (choose `新建技能` or `导入本地文件夹` — importing copies an existing skill folder into your library without moving the original). `Ctrl+S` saves atomically after making a full backup; `版本记录` lists real backups with one-click restore. Local display names (`本机显示名称`) are optional aliases kept in local settings, so upstream folder names and Git histories stay untouched.
+
+![Skill Studio — edit and Markdown preview side by side](assets/screenshots/editor-studio.png)
+
+For product reasoning behind separating Library, Apps and Environments, see [docs/PRODUCT_MODEL.md](docs/PRODUCT_MODEL.md) and [docs/DESIGN.md](docs/DESIGN.md). Settings (`Ctrl+,` or sidebar `设置`) includes progressive **开发者详情** toggles, theme `浅色 / 深色 / 跟随系统`, shortcut reference and copyable MCP configuration.
+
+### Where this goes next (vision, deliberately staged)
+
+Skills Manager is the first wedge. The long-term direction is **Organon — Your personal AI environment**: switch models, harnesses or computers while keeping your own capabilities, memory and working context. Later stages build Environments (project-scoped isolation, dependency resolution, cross-device restore) and a user-owned **Memory layer** (explicit decisions, provenance and `Supersedes` forgetting rather than a chat-log dump, with Hooks auto-load + MCP on-demand access + Markdown snapshots where platform APIs allow), eventually composing task-relevant context under a budget. Reuses the already-shipping `handoff` (working memory) and `context-pack` (budgeted context bundles) instead of starting over — with strict privacy rules (private memory never defaults to plain Git history, external text never auto-becomes instructions, native cloud memory APIs never overclaimed) and an **evidence-driven** bar: context/memory strategies ship only if controlled benchmarks beat simple baselines, and negative results stay published. Full principles and staged boundaries: [docs/PRODUCT_MODEL.md](docs/PRODUCT_MODEL.md).
+
 ## What it does (backend & safety guarantees)
 
 | Capability | What the core and desktop app do |
 |---|---|
-| **Safe switching** | Toggle switches in a skill's detail dialog or cells in the matrix — nothing touches disk yet. **预览变更** shows plain-language changes (diffs one click away) → **应用更改**. Snapshot-pinned `plan_id` rejects stale applies (`stale_plan` / HTTP `409`) and refreshes the preview instead of silently applying |
+| **Safe, pure switching** | Single switches (in the `应用` page or detail drawer) apply **immediately** via `/api/toggle` through a backup transaction and show one-click **撤销** — touching only the switched skill (`add_skills` / `remove_skills`), never overwriting a neighbor's local edits. Batch matrix toggles stage into a bottom dock → **预览变更** → **应用更改**; overwrites (`update_skills`) always preview. Snapshot-pinned `plan_id` rejects stale applies (`stale_plan` / HTTP `409`) |
 | **Lossless rollback** | Link removal unlinks **only the link** (never follows into a shared source); real directories are moved to `.organon/backups/<txn_id>/` rather than deleted; **撤销** (`undo`) skips files modified after apply. Backups are moves, not copies plus deletes |
 | **Link topology** | Detects symlinks and Windows directory junctions, shared physical directories (`claude/skills` junctioned to `.agents/skills`), per-skill links to a common source, and broken links — and explains shared folders in plain language in the UI |
 | **Skill Compiler** | Cross-environment capability check (`local_harness`, `cloud_code_execution`, `chat_only`) with item-level reason codes — static capability checks, never model performance claims |
@@ -161,12 +179,14 @@ Measured on a release binary (`v0.3.0`, Windows 11 x86_64, 7 trials, median; **s
 
 | Operation (end-to-end CLI subprocess wall time) | Median | Min–Max |
 |---|---:|---:|
-| `hub matrix` (14 skills × 7 targets: SHA-256, link topology, static audit) | 132.2 ms | 110.3–196.7 ms |
-| `hub plan` (5-skill switch on 1 target) | 40.8 ms | 34.1–1043.6 ms |
-| `hub apply` (backup + atomic switch of 5 skills) | 116.1 ms | 109.1–137.6 ms |
-| `hub undo` (restores pre-apply tree byte-for-byte: verified 7/7) | 162.6 ms | 148.5–194.5 ms |
-| `export` `skill_zip` (4 skills; deterministic across 7/7 trials) | 45.8 ms | 42.4–47.4 ms |
-| `export` `plugin_zip` (4 skills; deterministic across 7/7 trials) | 36.3 ms | 31.8–39.4 ms |
+| `hub matrix` (14 skills × 7 targets: SHA-256, link topology, static audit) | 99.8 ms | 96.6–197.9 ms |
+| `hub plan` (5-skill switch on 1 target) | 62.9 ms | 31.5–119.0 ms |
+| `hub apply` (backup + atomic switch of 5 skills) | 125.7 ms | 92.4–159.9 ms |
+| `hub undo` (restores pre-apply tree byte-for-byte: verified 7/7) | 153.7 ms | 121.7–1321.0 ms* |
+| `export` `skill_zip` (4 skills; deterministic across 7/7 trials) | 37.0 ms | 36.2–37.8 ms |
+| `export` `plugin_zip` (4 skills; deterministic across 7/7 trials) | 28.7 ms | 28.2–30.6 ms |
+
+\* Unfiltered min–max across all 7 trials — one `undo` trial hit a ~1.32 s transient OS file-I/O stall on this machine; raw per-metric min/median/max values are preserved in `skill_hub_summary.json`.
 
 Reproduce with `python benchmarks/bench_skill_hub.py --trials 7` (`ORGANON_BIN` or `--binary` selects the binary).
 

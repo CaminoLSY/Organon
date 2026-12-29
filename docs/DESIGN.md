@@ -17,10 +17,17 @@ Calm, warm, precise. Complex underneath, simple on the surface. 安静、精致�
 
 ## How Organon applies them
 
-- **List first, matrix on demand**: opening Organon shows `技能库`, a plain editorial list answering three questions per skill — what it is, what it does, and how many local apps it is enabled in. The `⊞` button switches to the professional `✓` / `–` matrix for batch management. Items installed on a machine but absent from the library and cloud staging columns stay hidden until requested.
+- **List first, matrix on demand; Library ≠ Apps**: opening Organon shows `技能库`, a plain editorial list answering what each skill is, what it does and in how many local physical storages it is installed. A skill library itself has no global enabled/disabled filter — enablement is only defined relative to a specific app, so `已启用 / 未启用` tabs appear only inside an app's page (or after picking a specific app filter). Normal states disappear; an anomaly line appears only while skills are out-of-sync. The `⊞` button switches to the batch `✓` / `–` matrix.
 - **Progressive disclosure**: token estimates, SHA-256 hashes, link types, source paths and static audit output live inside `<details>` sections of the non-modal right skill detail drawer, never on the list page. The drawer only opens on demand (leaving the default screen a clean single column) and closes with `Esc` returning focus to the originating row. Cloud export mirrors are separated from verified local installs and never presented as verified-active apps.
-- **Explicit and reversible**: toggling a switch or a matrix cell only stages intent and raises one quiet bottom floating dock (`N 项待变更`, `放弃`, `预览变更`). `预览变更` summarizes changes in plain language with diffs collapsed behind `查看 SKILL.md 差异`; apply backs up before writing and offers one-click `撤销`.
+- **Risk-proportional action, always reversible**: single-switch toggles inside an app page or detail drawer are immediate and reversible (apply through a backup transaction and show one-click `撤销`), never silently touching unrelated skills (`add_skills`/`remove_skills` only). Matrix batch edits stage into one quiet bottom floating dock (`预览变更` -> apply). Overwriting drifted content (`update_skills`), batch changes and external publish always preview/confirm first.
 - **Never silent capability loss**: exports with incompatible scripts stop before writing any file and ask for explicit confirmation listing each omitted item.
+
+## Skill Studio editor principles
+
+- **Writing is first-class, not an afterthought**: editing a skill opens a dedicated full-page workspace (`← 返回` guarded by unsaved-draft protection), not a tiny modal. Users edit the skill's trigger description (with plain guidance that models choose skills from `description`) and Markdown body or reference/script text files via package file tabs.
+- **Comfortable prose & code typography**: instructions use a clean readable `15.5px` prose face with `编辑 / 分栏 / 预览` modes and a quiet syntax toolbar for people who don't know Markdown; code/scripts use monospace `13.5px/1.7`. A small status bar reports lines and characters.
+- **Preview is safe and offline**: preview renders Markdown to React elements with zero `innerHTML` and non-navigating links so a preview click never leaves the app or executes scripts.
+- **Technical identifiers stay stable**: `name` (folder/stable ID) never changes during edit so link mounts never break. Display names (`显示名称`) are optional local aliases stored locally, never overwriting upstream skill files.
 
 ## Visual tokens
 
