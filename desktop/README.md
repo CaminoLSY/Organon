@@ -64,7 +64,7 @@ npx tauri build --bundles nsis             # optional installer bundles (nsis / 
 
 ### Build output contract
 
-`vite.config.ts` uses `base: './'`, fixed entry/asset names, one inlined chunk and a post-plugin that guarantees `dist/index.html` references `./app.js` and `./app.css`. `rust/build.rs` embeds exactly those three files into `organon` for `organon ui`. Always run `npm run build` before `cargo build --manifest-path ../rust/Cargo.toml` so the latest UI is embedded.
+`vite.config.ts` uses `base: './'`, fixed entry/asset names, one inlined chunk and a post-plugin that writes `./app.js?v=<sha256-prefix>` and `./app.css?v=<sha256-prefix>` references into `dist/index.html`. `dist/` still contains only `index.html`, `app.js` and `app.css` (`rust/build.rs` embeds exactly those three files for `organon ui`). The `?v=` query is ignored by both Tauri's asset protocol and `web.rs` file lookup, but is part of WebView2's HTTP cache key — so upgrading the desktop binary never serves a stale cached `app.js` from WebView2's disk cache, without clearing `localStorage` (theme/favorites stay intact). Always run `npm run build` before `cargo build --manifest-path ../rust/Cargo.toml`.
 
 ### Platform requirements for the native shell
 

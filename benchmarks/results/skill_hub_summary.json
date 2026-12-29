@@ -1,5 +1,5 @@
 {
-  "binary_sha256": "5cb490677ac241f0899539697ae501606a2ef47225905a313dd63070db2a5f68",
+  "binary_sha256": "f62df17846473aeae67826068139fa402a1da10957fe9e8c4281d1bd2babb382",
   "code_pin": {
     "benchmarks/bench_skill_hub.py": "e81e3b1064f6efea92c62f03b3a9957d97b61e45a4aee5089d0b2a850ffd5a98",
     "rust/Cargo.lock": "02d6a2fe1c01be521dbd1d9059ba52245171539f445e8f0927c0c446f3aa9372",
@@ -17,35 +17,35 @@
     "python": "3.14.6"
   },
   "export_plugin_zip_4": {
-    "max_s": 0.041247,
-    "median_s": 0.035175,
-    "min_s": 0.033004
+    "max_s": 0.039432,
+    "median_s": 0.036344,
+    "min_s": 0.031753
   },
   "export_skill_zip_4": {
-    "max_s": 0.052303,
-    "median_s": 0.047723,
-    "min_s": 0.044688
+    "max_s": 0.04739,
+    "median_s": 0.045783,
+    "min_s": 0.042449
   },
   "matrix_scan": {
-    "max_s": 0.152601,
-    "median_s": 0.128177,
-    "min_s": 0.105452
+    "max_s": 0.19674,
+    "median_s": 0.132248,
+    "min_s": 0.11027
   },
   "schema": "organon.skill-hub-bench.v1",
   "switch_apply": {
-    "max_s": 0.125634,
-    "median_s": 0.116355,
-    "min_s": 0.109071
+    "max_s": 0.137614,
+    "median_s": 0.116077,
+    "min_s": 0.109145
   },
   "switch_plan": {
-    "max_s": 0.042704,
-    "median_s": 0.039634,
-    "min_s": 0.035696
+    "max_s": 1.043616,
+    "median_s": 0.040802,
+    "min_s": 0.034118
   },
   "switch_undo": {
-    "max_s": 0.188647,
-    "median_s": 0.173724,
-    "min_s": 0.15131
+    "max_s": 0.194496,
+    "median_s": 0.16261,
+    "min_s": 0.148499
   },
   "trials": 7,
   "verification": {

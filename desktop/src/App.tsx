@@ -449,23 +449,18 @@ export default function App() {
             <BrandMark />
             Organon
           </div>
-          <div className="group" style={{ gap: 0 }}>
-            <button
-              type="button"
-              className="icon"
-              aria-label="搜索"
-              title="搜索技能 (Ctrl K)"
-              onClick={() => {
-                setMobileOpen(false);
-                setModal({ type: 'search' });
-              }}
-            >
-              <Icon name="search" />
-            </button>
-            <button type="button" className="icon" aria-label="收起侧栏" onClick={toggleSidebar}>
-              <Icon name="side" />
-            </button>
-          </div>
+          <button
+            type="button"
+            className="icon"
+            aria-label="搜索"
+            title="搜索技能 (Ctrl K)"
+            onClick={() => {
+              setMobileOpen(false);
+              setModal({ type: 'search' });
+            }}
+          >
+            <Icon name="search" />
+          </button>
         </div>
         <nav aria-label="主导航">
           <button type="button" onClick={() => setModal({ type: 'new-skill' })}>
@@ -532,51 +527,50 @@ export default function App() {
       </aside>
 
       <main>
-        <div className="topbar-strip">
-          <div className="topbar-left">
-            <button
-              type="button"
-              className="icon"
-              aria-label="切换侧栏"
-              title={closedDesktop ? '展开侧栏' : '收起侧栏'}
-              onClick={toggleSidebar}
-            >
-              <Icon name="side" />
-            </button>
-            <span className="crumb">{pageTitle}</span>
+        <div className="wrap">
+          <div className="topbar-strip">
+            <div className="topbar-left">
+              <button
+                type="button"
+                className="icon"
+                aria-label="切换侧栏"
+                title={closedDesktop ? '展开侧栏' : '收起侧栏'}
+                onClick={toggleSidebar}
+              >
+                <Icon name="side" />
+              </button>
+              <span className="crumb">{pageTitle}</span>
+            </div>
+            <div className="topbar-right">
+              <button
+                type="button"
+                className="icon"
+                aria-label="导出"
+                title="导出技能"
+                onClick={() => setModal({ type: 'export' })}
+              >
+                <Icon name="export" />
+              </button>
+              <button
+                type="button"
+                className="icon"
+                aria-label="切换深浅色"
+                title={dark ? '切换为浅色模式' : '切换为深色模式'}
+                onClick={() => setDark((d) => !d)}
+              >
+                <Icon name={dark ? 'sun' : 'moon'} />
+              </button>
+              <button
+                type="button"
+                className="icon mobile-only-btn"
+                aria-label="移动端添加技能"
+                title="添加技能"
+                onClick={() => setModal({ type: 'new-skill' })}
+              >
+                <Icon name="plus" />
+              </button>
+            </div>
           </div>
-          <div className="topbar-right">
-            <button
-              type="button"
-              className="icon"
-              aria-label="导出"
-              title="导出技能"
-              onClick={() => setModal({ type: 'export' })}
-            >
-              <Icon name="export" />
-            </button>
-            <button
-              type="button"
-              className="icon"
-              aria-label="切换深浅色"
-              title={dark ? '切换为浅色模式' : '切换为深色模式'}
-              onClick={() => setDark((d) => !d)}
-            >
-              <Icon name={dark ? 'sun' : 'moon'} />
-            </button>
-            <button
-              type="button"
-              className="icon mobile-only-btn"
-              aria-label="移动端添加技能"
-              title="添加技能"
-              onClick={() => setModal({ type: 'new-skill' })}
-            >
-              <Icon name="plus" />
-            </button>
-          </div>
-        </div>
-
-        <div className="wrap wrap-pad">
           <header className="topbar">
             <h1>
               {pageTitle}

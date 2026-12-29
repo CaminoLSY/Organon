@@ -33,8 +33,8 @@ Both transports expose identical payloads and error mapping:
 - Binds `127.0.0.1` only. Prints `ORGANON_UI_URL=http://127.0.0.1:<port>/?token=<token>` to stderr on startup.
 - Static routes (no token required; HTML/JS/CSS contain no user data):
   - `GET /` or `/index.html` -> `text/html; charset=utf-8`
-  - `GET /app.js` (also normalized from `./app.js`) -> `application/javascript; charset=utf-8`
-  - `GET /app.css` (also normalized from `./app.css`) -> `text/css; charset=utf-8`
+  - `GET /app.js` (also normalized from `./app.js`; query strings such as `?v=<content-hash>` are stripped before route matching) -> `application/javascript; charset=utf-8`
+  - `GET /app.css` (also normalized from `./app.css`; query strings stripped) -> `text/css; charset=utf-8`
   - Assets are embedded at compile time from `desktop/dist/` via `rust/build.rs` (a small placeholder page is embedded when `desktop/dist/` has not been built yet).
 - All `/api/*` requests require header `X-Organon-Token: <token>` (constant-time comparison). Missing or wrong token -> `401`.
 - Every request checks `Host` is `127.0.0.1[:port]` or `localhost[:port]`; otherwise `403` (DNS-rebinding defense).

@@ -124,6 +124,7 @@ a {
   position: fixed;
   inset: 0 auto 0 0;
   overflow-y: auto;
+  overflow-x: hidden;
   z-index: 5;
   transition: transform 180ms ease;
 }
@@ -265,6 +266,38 @@ header.topbar {
 }
 
 /* Main */
+html,
+body {
+  overflow-x: hidden;
+  max-width: 100%;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(128, 124, 114, 0.24);
+  border-radius: 8px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(128, 124, 114, 0.42);
+  background-clip: padding-box;
+  border: 2px solid transparent;
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
 main {
   margin-left: var(--w);
   margin-right: 0;
@@ -277,8 +310,8 @@ main {
   top: 0;
   z-index: 4;
   height: 54px;
-  margin: 0 -6% 0;
-  padding: 0 20px 0 14px;
+  margin: 0 0 28px;
+  padding: 0;
   background: var(--paper);
   border-bottom: 1px solid var(--line);
   display: flex;
@@ -1320,8 +1353,8 @@ body:has(dialog[open]) .toast-wrap {
     padding: 0 22px 96px;
   }
   .topbar-strip {
-    margin: 0 -22px;
-    padding: 0 14px 0 8px;
+    margin: 0 0 22px;
+    padding: 0;
   }
   .mobile-only-btn {
     display: inline-flex;

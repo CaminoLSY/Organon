@@ -161,12 +161,12 @@ Measured on a release binary (`v0.3.0`, Windows 11 x86_64, 7 trials, median; **s
 
 | Operation (end-to-end CLI subprocess wall time) | Median | Min–Max |
 |---|---:|---:|
-| `hub matrix` (14 skills × 7 targets: SHA-256, link topology, static audit) | 128.2 ms | 105.5–152.6 ms |
-| `hub plan` (5-skill switch on 1 target) | 39.6 ms | 35.7–42.7 ms |
-| `hub apply` (backup + atomic switch of 5 skills) | 116.4 ms | 109.1–125.6 ms |
-| `hub undo` (restores pre-apply tree byte-for-byte: verified 7/7) | 173.7 ms | 151.3–188.6 ms |
-| `export` `skill_zip` (4 skills; deterministic across 7/7 trials) | 47.7 ms | 44.7–52.3 ms |
-| `export` `plugin_zip` (4 skills; deterministic across 7/7 trials) | 35.2 ms | 33.0–41.2 ms |
+| `hub matrix` (14 skills × 7 targets: SHA-256, link topology, static audit) | 132.2 ms | 110.3–196.7 ms |
+| `hub plan` (5-skill switch on 1 target) | 40.8 ms | 34.1–1043.6 ms |
+| `hub apply` (backup + atomic switch of 5 skills) | 116.1 ms | 109.1–137.6 ms |
+| `hub undo` (restores pre-apply tree byte-for-byte: verified 7/7) | 162.6 ms | 148.5–194.5 ms |
+| `export` `skill_zip` (4 skills; deterministic across 7/7 trials) | 45.8 ms | 42.4–47.4 ms |
+| `export` `plugin_zip` (4 skills; deterministic across 7/7 trials) | 36.3 ms | 31.8–39.4 ms |
 
 Reproduce with `python benchmarks/bench_skill_hub.py --trials 7` (`ORGANON_BIN` or `--binary` selects the binary).
 
