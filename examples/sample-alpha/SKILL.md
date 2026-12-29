@@ -6,3 +6,5 @@ description: "Example alpha fixture for harness-switch and audit checks. Sample 
 # sample-alpha
 
 Summarize the requested notes concisely and cite the input lines you used.
+
+Optional helper: `python scripts/summarize.py` (see script file).

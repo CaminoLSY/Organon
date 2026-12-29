@@ -1,6 +1,14 @@
 # Native CLI and MCP reference
 
-`organon` (crate `organon-tools`, library `organon_core`, version `0.1.0`) is a single pure-Rust binary built with `#![forbid(unsafe_code)]`. The CLI, the MCP stdio server and the local agent runtime share one tool layer, so identical inputs produce identical SHA-256 receipts through any entry point. The root [README](../README.md) embeds the agent continuity lifecycle diagram ([assets/organon-continuity-flow.svg](../assets/organon-continuity-flow.svg)); the diagram below shows how the same binary and sandbox gate host every tool.
+`organon` (crate `organon-tools`, library `organon_core`) is a single pure-Rust binary built with `#![forbid(unsafe_code)]`. It is the execution core behind three surfaces — the **Tauri desktop app** ([desktop/README.md](../desktop/README.md)), the **loopback web console** (`organon ui`) and the **CLI / MCP stdio server** — all calling the same `organon_core` library.
+
+Main-line Skill Hub and compiler docs:
+
+- [HUB.md](HUB.md) — link topology, status codes, `plan`/`apply`/`undo` safety semantics and CLI examples.
+- [EXPORTS.md](EXPORTS.md) — export formats, capability-loss confirmation gate and official platform import rules.
+- [API_CONTRACT.md](API_CONTRACT.md) — JSON routes shared by HTTP and Tauri IPC (`organon_core::api::dispatch`).
+
+The root [README](../README.md) embeds the Skill Hub architecture diagram ([assets/organon-skills-hub.svg](../assets/organon-skills-hub.svg)). The diagram below shows the sandbox and receipt model shared by the context, statistics and runtime tools (sections [eval-stats](#eval-stats) onward).
 
 ![Organon architecture](../assets/organon-infra-architecture.svg)
 
@@ -36,6 +44,8 @@ Temporary files are removed on every failure path. Output JSON is pretty-printed
 
 Every computational subcommand accepts either flags or `--input-json <JSON_OR_PATH>`: a value starting with `{` or `[` is parsed as inline JSON, anything else is read as a file path. Flags and `--input-json` cannot be mixed. The MCP server exposes the same arguments as structured JSON.
 
+Skill Hub and export commands (`hub`, `export`, `publish-github`) print plain JSON result objects (`plan` includes `plan_id`, `apply` includes `txn_id` and `receipt_sha256`). Computational tools below print the SHA-256 receipt envelope described in [Receipts](#receipts):
+
 Tool names used in envelopes:
 
 | Tool name | CLI entry | MCP tool |
@@ -51,6 +61,132 @@ Tool names used in envelopes:
 | `context-pack` | `organon context-pack` | `organon_context_pack` |
 | `handoff-create` | `organon handoff-create` | `organon_handoff_create` |
 | `resume` | `organon resume` | `organon_resume` |
+
+## hub
+
+Cross-harness skill library inspection, previewed switching and rollback. See [HUB.md](HUB.md) for full semantics and status codes.
+
+Common flags:
+
+| Flag | Meaning |
+|---|---|
+| `--library DIR` | Canonical skill library root (subfolders with `SKILL.md`). Default: current directory. |
+| `--workspace DIR` | Where `.organon/` state (`targets.json`, `collections.json`, `transactions/`, `backups/`) is stored. |
+| `--allow-dir DIR` | Extra root that `apply` is allowed to write inside (repeatable; user home is included for `ui`). |
+
+Subcommands:
+
+```bash
+# Print discovered harness skill directories under a home directory (read-only).
+organon hub discover --home <HOME_DIR>
+
+# Print the full matrix JSON across library skills and configured target harnesses.
+organon hub matrix --library ./examples --target-dirs ./t1 --target-dirs ./t2
+
+# Compute a snapshot-pinned switch plan on an ad-hoc target directory (target id = folder slug `t1`).
+organon hub plan --library ./examples --target t1 --skills code-review,pytest-runner \
+  --target-dirs ./t1
+
+# Apply a previously previewed plan; refuses with `stale_plan` if target state changed.
+organon hub apply --library ./examples --target t1 --skills code-review,pytest-runner \
+  --expected-plan-id <64-hex-plan-id> --allow-dir ./t1 --target-dirs ./t1
+
+# Or use a saved target id from `.organon/targets.json` (e.g. `claude` from `organon hub discover` / `organon ui`).
+organon hub plan --library ./examples --workspace . --target claude --skills code-review,pytest-runner
+
+# Roll back a transaction without overwriting files modified after apply.
+organon hub undo --txn <TXN_ID> --library ./examples --allow-dir ./t1
+
+# List recent transactions and live rollback status.
+organon hub history --library ./examples
+```
+
+Selection semantics:
+
+- `--target ID` (or `--target-dirs PATH` for ad-hoc CLI targets) plus `--skills a,b` selects the desired **library** skills on that target; library skills omitted from `--skills` are turned off (`remove`).
+- Skills installed on a target but **not** in the library (`not_in_library`) are never removed by `--skills` alone; pass them explicitly via `--remove-skills` or `--prune-managed` (which only prunes names recorded in that target's `.organon-managed.json`).
+- `link-mode` (`copy`, `link` or `auto`; CLI flag `--link-mode` defaults to `copy`, UI staging bar defaults to `auto`): `copy` places real copies; `link` links to the library folder where permitted (on Windows symlink-privilege denial falls back to copy with a warning in `applied.warnings`); `auto` **keeps existing link/copy types unchanged for skills whose content already matches** (so toggling one cell never relinks other skills) and links new skills on Unix / copies on Windows. Explicit `copy`/`link` re-link or convert existing entries when their type differs, with an `Existing link will be unlinked (source left untouched)` warning.
+- Multi-target previews (`changes` array in JSON `plan` requests, or staged toggles in the UI) apply atomically after one global `plan_id` check.
+
+Safety invariants:
+
+- **Link-only unlink**: entries that are symlinks or Windows junctions are unlinked as links; Organon never deletes through a link into a shared source folder.
+- **Move-to-backup, not delete**: removing or replacing a real skill directory moves it into `.organon/backups/<txn_id>/` rather than deleting it; `undo` moves backups back.
+- **Optimistic concurrency**: `apply` re-runs `plan` on current disk state and requires `plan_id == expected_plan_id` (mismatch returns error code `stale_plan` and writes nothing).
+- **Rollback respects external edits**: `undo` compares each entry's current fingerprint to the recorded post-apply fingerprint and skips (reporting in `skipped_external_changes`) anything modified since apply.
+- **Write sandbox**: `apply` requires every affected target's canonical `skills_dir` inside `allowed_roots` (`sandbox_violation` otherwise). Read-only `matrix`, `plan` and `history` never write target directories.
+
+## export
+
+Compile selected library skills into cloud/upload artifacts. See [EXPORTS.md](EXPORTS.md) for schemas and official platform links.
+
+```bash
+# One ZIP per skill (top-level folder equals SKILL.md `name`); for Claude.ai / ChatGPT skill upload.
+organon export --format skill_zip --skills sample-alpha,sample-beta --out-dir ./out
+
+# One Claude-compatible plugin ZIP (.claude-plugin/plugin.json + skills/<name>/ + README + LICENSE).
+organon export --format plugin_zip --plugin-name research-bundle --skills sample-alpha,sample-beta --out-dir ./out
+
+# GitHub marketplace folder: `claude` (.claude-plugin) works for both Claude and OpenAI Workspace import;
+# `codex` emits native .agents/plugins/marketplace.json + .codex-plugin/plugin.json.
+organon export --format marketplace --marketplace-format claude --plugin-name research-bundle \
+  --skills sample-alpha,sample-beta --out-dir ./out
+
+# Chat-only Markdown instruction pack with explicit omitted/truncated accounting.
+organon export --format markdown --skills sample-alpha,sample-beta --budget-bytes 65536 --out-dir ./out
+```
+
+Key flags:
+
+| Flag | Meaning |
+|---|---|
+| `--format` | `skill_zip`, `plugin_zip`, `marketplace` or `markdown`. |
+| `--skills a,b` / `--collection NAME` | Skills to include (explicit list or a saved collection from `.organon/collections.json`). |
+| `--plugin-name NAME` | Kebab-case plugin / bundle name (`plugin_zip`, `marketplace`, `markdown`). |
+| `--marketplace-format` | `claude` (default, cross-compatible with Claude and OpenAI marketplace import) or `codex`. |
+| `--out-dir DIR` | Output directory (must resolve inside launch-time allowed roots; default `.organon/exports/...` under workspace). |
+| `--allow-partial` | Acknowledge capability degradations and write the bundle anyway. Without it, non-empty degradations return `{"needs_confirmation": true, ...}` and write **nothing**. |
+| `--open-import-page` | Open the official import page (`https://claude.ai/plugins` or `https://chatgpt.com/plugins`, fixed constant URLs only) after a successful export. |
+
+## publish-github
+
+Export a marketplace tree into a local git repository and optionally commit or push. Pushing is **opt-in** (`--push` required; never implied).
+
+```bash
+organon publish-github --repo-dir ./my-marketplace-repo --plugin-name research-bundle \
+  --skills sample-alpha,sample-beta --marketplace-format claude --push
+```
+
+- `--repo-dir` must be the **top-level directory** of its own existing git work tree (`git rev-parse --show-toplevel` equals `repo_dir`) inside allowed roots — this prevents accidentally staging or committing into an enclosing parent repository. A non-empty `git status --porcelain` is refused unless `--allow-dirty` is set.
+- Runs `git add -- <exact written relative paths>` (never `git add -A`), then `git commit` unless `--no-commit` is passed; reports `nothing_to_commit` when staged diff is empty.
+- Every git subprocess sets `GIT_TERMINAL_PROMPT=0` so git never blocks on an interactive credential prompt.
+- `git push` runs only when `--push` is explicitly given, using your local git credential helper (Organon never reads or stores tokens).
+
+## ui
+
+Run the local web console (same React UI and `api::dispatch` routes as the desktop app):
+
+```bash
+organon ui --library ./examples --workspace . --port 0
+```
+
+Flags:
+
+| Flag | Meaning |
+|---|---|
+| `--port N` | Loopback port (`0` picks a free port; default `0`). |
+| `--token HEX` | Explicit session token (default: 32 random bytes from OS CSPRNG, 64 lowercase hex chars). |
+| `--no-open` | Do not open a browser window automatically (useful for tests and headless runs). |
+| `--library DIR` / `--workspace DIR` | Library root and `.organon/` workspace root. |
+| `--allow-dir DIR` | Additional write-allowed root for `apply` / `save_target` / `export` (repeatable). |
+
+Server security (loopback only, bound to `127.0.0.1`):
+
+- Prints `ORGANON_UI_URL=http://127.0.0.1:<port>/?token=<token>` to stderr once listening. The frontend stores the token in `sessionStorage` and strips `token` from the URL bar via `history.replaceState`.
+- All `/api/*` requests require header `X-Organon-Token` matching the session token (constant-time comparison).
+- Every request (static and API) checks the `Host` header starts with `127.0.0.1` or `localhost` (DNS-rebinding defense) and returns `403` otherwise.
+- Security headers on all responses: `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Cache-Control: no-store`.
+- POST bodies capped at 8 MiB; socket read/write timeouts 10s. Static assets (`/`, `/app.js`, `/app.css`) are embedded at compile time (`rust/build.rs` embeds `desktop/dist` when built via `npm run build` in `desktop/`).
 
 ## eval-stats
 
@@ -531,7 +667,7 @@ Every envelope has the same shape:
   },
   "result": {},
   "tool": "eval-stats.reliability",
-  "version": "0.1.0"
+  "version": "0.2.0"
 }
 ```
 
@@ -540,7 +676,7 @@ Formula:
 ```text
 canonical(x)  = compact JSON with object keys sorted recursively (byte order); array order preserved
 input_sha256  = SHA-256(canonical({"tool": tool, "input": input}))
-result_sha256 = SHA-256(canonical({"tool": tool, "engine": "organon-rust", "version": "0.1.0", "result": result}))
+result_sha256 = SHA-256(canonical({"tool": tool, "engine": "organon-rust", "version": "0.2.0", "result": result}))
 ```
 
 Canonical `input` per tool:
@@ -573,7 +709,7 @@ The receipt `result_sha256` still wraps `{"tool", "engine", "version", "result"}
 ## MCP server
 
 ```bash
-organon mcp --root <project-dir> --max-bytes 268435456
+organon mcp --root <project-dir> --max-bytes 268435456 [--library <skills-dir>]
 ```
 
 The server speaks newline-delimited JSON-RPC 2.0 on stdin/stdout (one compact JSON message per line, UTF-8). Only protocol messages are written to stdout; diagnostics go to stderr. Client configuration:
@@ -589,16 +725,16 @@ The server speaks newline-delimited JSON-RPC 2.0 on stdin/stdout (one compact JS
 }
 ```
 
-`--root` is the server-level sandbox root for every file-touching tool (`organon_table_probe`, `organon_skill_audit`, `organon_context_pack`, `organon_handoff_create` artifacts and `organon_resume` artifact checks; default: current directory). It is deliberately not a per-call argument, so a client cannot widen the sandbox. `--max-bytes` sets the server-side ceiling for `table_probe`; callers may pass a smaller `max_bytes` but a larger one is rejected. All paths passed to `organon_context_pack` and `organon_handoff_create` must be relative to the server root: absolute paths, leading `/` or `\`, Windows drive prefixes such as `C:` (rejected on every OS) and `..` escapes return `sandbox_violation`.
+`--root` is the server-level sandbox root for every file-touching tool (`organon_table_probe`, `organon_skill_audit`, `organon_context_pack`, `organon_handoff_create` artifacts and `organon_resume` artifact checks; default: current directory). It also serves as the default skill library root for the read-only Skill Hub tools (`organon_search_skills`, `organon_get_skill`, `organon_hub_matrix`), which read `<root>/.organon/targets.json` when present. Pass `--library <skills-dir>` to point those three Skill Hub tools at a dedicated canonical skill library while keeping `--root` scoped to a project workspace. It is deliberately not a per-call argument, so a client cannot widen the sandbox. `--max-bytes` sets the server-side ceiling for `table_probe`; callers may pass a smaller `max_bytes` but a larger one is rejected. All paths passed to `organon_context_pack` and `organon_handoff_create` must be relative to the server root: absolute paths, leading `/` or `\`, Windows drive prefixes such as `C:` (rejected on every OS) and `..` escapes return `sandbox_violation`.
 
 Protocol behaviour:
 
 | Message | Behaviour |
 |---|---|
-| `initialize` | Echoes the requested `protocolVersion` when it is one of `2024-11-05`, `2025-03-26`, `2025-06-18`, `2025-11-25`; otherwise answers `2025-06-18`. Reports `capabilities.tools.listChanged = false` and `serverInfo = {name: "organon-mcp", version: "0.1.0"}`. |
+| `initialize` | Echoes the requested `protocolVersion` when it is one of `2024-11-05`, `2025-03-26`, `2025-06-18`, `2025-11-25`; otherwise answers `2025-06-18`. Reports `capabilities.tools.listChanged = false` and `serverInfo = {name: "organon-mcp", version: "0.2.0"}`. |
 | Any message without `id` (e.g. `notifications/initialized`) | No response is written. |
 | `ping` | `result: {}`. |
-| `tools/list` | Returns the seven tool definitions with `inputSchema` objects (`additionalProperties: false`). |
+| `tools/list` | Returns the ten tool definitions with `inputSchema` objects (`additionalProperties: false`). |
 | `tools/call` | Success: `result: {content: [{type: "text", text: <compact envelope JSON>}], isError: false}`. Tool errors: `isError: true` with text `{"error":{"code":"...","message":"..."}}`. Unknown tool: JSON-RPC `-32602`. |
 | Unknown method with `id` | JSON-RPC error `-32601`. |
 | Malformed JSON line | JSON-RPC error `-32700`, `id: null`; the loop continues with the next line. |
@@ -614,10 +750,13 @@ Tools:
 | `organon_context_pack` | `files` (non-empty array of relative paths) | `budget_bytes` (`1..=16777216`, default `65536`) |
 | `organon_handoff_create` | `goal` | `constraints`, `verified_findings` (array of `{claim, evidence}`), `open_questions`, `next_actions`, `artifacts` (relative paths under the server root), `parent_handoff_id` (64 lowercase hex or `null`) |
 | `organon_resume` | `handoff_json` (handoff result object or full `{result: {...}}` envelope) | none |
+| `organon_search_skills` | none | `query` (default `""`), `limit` (`1..=50`, default `10`) |
+| `organon_get_skill` | `name` (skill name inside library) | `max_bytes` (default `65536`) |
+| `organon_hub_matrix` | none | none |
 
 Mode aliases using underscores (`evalue_combine`, `judge_calibration`, `event_counts`, `crossed_effects`) are accepted. Unknown arguments are rejected as `invalid_input`.
 
-The MCP tool set remains these seven tools. The [local agent runtime](#local-agent-runtime) is a host-side CLI/session harness over the same dispatch layer, not an eighth MCP tool, so a model served over MCP cannot recursively invoke the runtime.
+The three Skill Hub MCP tools (`organon_search_skills`, `organon_get_skill`, `organon_hub_matrix`) are **strictly read-only**. Applying switches, writing exports and pushing to git are deliberately **not** exposed over MCP — they require explicit CLI/UI user action. Likewise the [local agent runtime](#local-agent-runtime) is a host-side CLI/session harness over the same dispatch layer, not an MCP tool, so a model served over MCP cannot recursively invoke the runtime or rewrite harness skill folders.
 
 ## Sandbox and threat model
 
@@ -628,7 +767,13 @@ The MCP tool set remains these seven tools. The [local agent runtime](#local-age
 3. Targets must be regular files (`table_probe`, `context-pack`, handoff artifacts) or directories (`skill_audit`); devices, pipes and directories passed as files are refused. Within a skill tree, symlinks are reported as `symlink_entry` findings and never followed; `resume` never reads an artifact whose canonical path leaves the root.
 4. The byte cap is checked against file metadata before reading and enforced again by a bounded reader that errors if a file grows past the cap while being read. `table_probe` rejects oversized files with `limit_exceeded` before parsing any record; `context-pack` caps candidates at `4 MiB` each, `handoff-create` caps pinned artifacts at `64 MiB` each (streamed SHA-256) and handoff JSON documents at `8 MiB`. `resume` stream-hashes pinned artifacts without loading them into memory.
 
-Error messages and envelopes never include resolved absolute paths. Inside the sandbox the tools perform no writes, spawn no processes and make no network calls. The crate is `#![forbid(unsafe_code)]` in both the library and the binary. The [local agent runtime](#local-agent-runtime) executes these same tools in-process; its policy gate (`allowed_tools`, step and tool quotas, `allowed_path_prefixes`, root lock and `budget_bytes_max`) is an additional layer in front of this sandbox, not a replacement for it.
+Skill Hub write operations use a separate explicit `allowed_roots` gate (`HubContext::ensure_allowed`):
+
+- `matrix`, `skill_detail` and `plan` are read-only over configured targets and never modify harness folders.
+- `apply`, `save_target`, `export` (`out_dir`) and `publish-github` (`repo_dir`) require their canonical target directory to lie inside the launch-time `allowed_roots` (library dir, workspace dir, user home for desktop/`ui` convenience, and explicit `--allow-dir` entries); anything outside returns `sandbox_violation`.
+- `apply` never follows symlinks or Windows junctions during removal (`unlink` on links only; moves real directories to `.organon/backups/`); `undo` never overwrites files modified after apply.
+
+Error messages and envelopes of the computational sandbox tools never include resolved absolute paths. Inside the computational sandbox the tools perform no writes, spawn no processes and make no network calls. The crate is `#![forbid(unsafe_code)]` in both the library and the binary. The [local agent runtime](#local-agent-runtime) executes these same tools in-process; its policy gate (`allowed_tools`, step and tool quotas, `allowed_path_prefixes`, root lock and `budget_bytes_max`) is an additional layer in front of this sandbox, not a replacement for it.
 
 Threat model: SHA-256 digests (`handoff_id`, `packet_id`, artifact digests and receipt hashes) prove content identity and detect tampering or file drift relative to a trusted digest. They are not signatures — an attacker who replaces both the content and its `handoff_id` or `packet_id` produces a self-consistent document, so trust in a handoff or packet comes from receiving its id out of band, not from the document alone.
 
@@ -645,9 +790,15 @@ Limits and known gaps:
 ## Benchmarks
 
 ```bash
+# Skill Hub matrix scan, switch plan/apply/undo cycle and deterministic ZIP export benchmark.
+python benchmarks/bench_skill_hub.py --trials 7
+
+# table-probe CSV join audit benchmark.
 python benchmarks/bench_table_probe.py --rows 500000 --right-rows 50000 --csv-out benchmarks/results/trials.csv
 python benchmarks/summarize_table_probe.py
 ```
+
+`benchmarks/bench_skill_hub.py` builds fresh public demo workspaces in a system temp directory per trial (via `scripts/make_demo_workspace.py`, so every timed trial starts from identical on-disk content). It measures end-to-end `organon` CLI subprocess wall time (process start-up included) for `hub matrix`, `hub plan`, `hub apply`, `hub undo`, `export --format skill_zip` and `export --format plugin_zip`. Before writing `benchmarks/results/skill_hub_summary.json` it asserts `undo` restores the exact pre-apply target tree digest on every trial, and that exported `.zip` files are byte-identical across trials, pass `zipfile.testzip()`, and contain `<skill-name>/SKILL.md` (or `.claude-plugin/plugin.json` + `README.md` for plugin bundles). On any failed check it writes nothing. Recorded `code_pin` entries bind the summary to the benchmark, demo generator and Hub/compiler source files.
 
 `benchmarks/bench_table_probe.py` generates paired CSV files in a temporary directory (outside the repository), times the Python reference in-process and `organon table-probe` as a subprocess, checks that both produce the same result object, and prints JSON (optional `--json-out` and `--csv-out`). Each CSV row records `input_sha256` and `result_sha256` from the Rust envelope receipt plus `python_result_sha256`: the same `result_sha256` formula recomputed in Python over the Python reference result with compact sorted-key UTF-8 JSON (`sort_keys=True`, `separators=(",", ":")`, `ensure_ascii=False`). On matching results `python_result_sha256 == result_sha256`, so the CSV carries direct evidence of both cross-engine agreement and identical receipts. `--csv-out` only appends when the existing header matches the current columns; a stale header is refused unless `--overwrite` is passed. The Rust figure is subprocess wall time and therefore includes process start-up (typically a few milliseconds); the Python figure excludes interpreter start-up. By default the binary is `rust/target/release/organon` (`organon.exe` on Windows); override with `--binary` or `ORGANON_BIN`.
 
@@ -661,6 +812,14 @@ cargo clippy --manifest-path rust/Cargo.toml --all-targets --locked -- -D warnin
 cargo test --manifest-path rust/Cargo.toml --locked
 cargo build --release --manifest-path rust/Cargo.toml --locked
 python -m pytest -q
+
+# Desktop frontend + native Tauri shell checks (requires Node/npm).
+cd desktop && npm ci && npm run typecheck && npm run build
 ```
 
-`tests/test_rust_mcp.py` drives the release binary through the official Python `mcp` SDK and compares every tool against the reference scripts, including the seven-tool listing, the full `organon_handoff_create` → `organon_resume` lifecycle (clean, changed, missing, tampered), context-pack budget accounting and sandbox rejection; it skips cleanly when `mcp` is not installed or the binary has not been built. `tests/test_runtime_cli.py` exercises `runtime run`, the interactive `runtime session` loop, denial reason codes, batch-versus-session trace-head parity, `runtime-verify` tampering and `--expected-head` anchoring, `--re-execute` replay drift, and an independent Python `hashlib` recomputation of the trace chain (standard library only; skips when the release binary has not been built). `tests/test_benchmark_summary.py` tests benchmark trial recording and receipt verification on synthetic CSV rows (no timed benchmark needed). `tests/test_release_packaging.py` covers deterministic archives, refusal to overwrite unmanaged archives and `SHA256SUMS.txt` generation using only the standard library.
+- `tests/test_rust_mcp.py` drives the release binary through the official Python `mcp` SDK and compares every tool against the reference scripts, including the ten-tool listing (`7` original + `3` read-only Skill Hub tools), the full `organon_handoff_create` → `organon_resume` lifecycle (clean, changed, missing, tampered), context-pack budget accounting and sandbox rejection; it skips cleanly when `mcp` is not installed or the binary has not been built.
+- `tests/test_hub_cli.py` exercises `hub matrix`, `plan` → `apply` → `undo` and stale-plan rejection through the built CLI against temporary directories.
+- `tests/test_compiler_export.py` verifies exported skill/plugin/marketplace/Markdown bundles with Python `zipfile`, explicit degradation confirmation gating and local git publish safety (no network push by default).
+- `tests/test_web_api.py` drives `organon ui` over HTTP verifying session token auth, `Host` anti-rebinding checks, CSP headers and API round-trips.
+- `tests/test_demo_workspace.py` verifies the public demo workspace generator creates real links where supported and never mutates library sources during unlink or rebuild.
+- `tests/test_runtime_cli.py` exercises `runtime run`, the interactive `runtime session` loop, denial reason codes, batch-versus-session trace-head parity, `runtime-verify` tampering and `--expected-head` anchoring, `--re-execute` replay drift, and an independent Python `hashlib` recomputation of the trace chain (standard library only; skips when the release binary has not been built). `tests/test_benchmark_summary.py` tests benchmark trial recording and receipt verification on synthetic CSV rows (no timed benchmark needed). `tests/test_release_packaging.py` covers deterministic archives, refusal to overwrite unmanaged archives and `SHA256SUMS.txt` generation using only the standard library.

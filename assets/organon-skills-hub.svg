@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 640" width="1200" height="640" role="img" aria-label="Organon Skill Hub architecture: one canonical library, link-safe switcher and skill compiler targeting local harnesses and cloud apps">
+  <defs>
+    <linearGradient id="brand" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1b365d"/>
+      <stop offset="100%" stop-color="#2a7b6f"/>
+    </linearGradient>
+    <linearGradient id="softTeal" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#eef7f5"/>
+      <stop offset="100%" stop-color="#ffffff"/>
+    </linearGradient>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#4b6584"/>
+    </marker>
+    <style>
+      .title { font: 700 26px Inter, -apple-system, "Segoe UI", sans-serif; fill: #0f172a; }
+      .sub { font: 400 14px Inter, -apple-system, "Segoe UI", sans-serif; fill: #475569; }
+      .boxTitle { font: 700 16px Inter, -apple-system, "Segoe UI", sans-serif; fill: #0f172a; }
+      .boxSub { font: 400 12px Inter, -apple-system, "Segoe UI", sans-serif; fill: #475569; }
+      .mono { font: 600 12px "JetBrains Mono", Consolas, monospace; fill: #1e293b; }
+      .tag { font: 600 11px Inter, -apple-system, "Segoe UI", sans-serif; }
+      .edge { stroke: #4b6584; stroke-width: 1.8; fill: none; marker-end: url(#arrow); }
+      .card { fill: #ffffff; stroke: #d8e0eb; stroke-width: 1.4; rx: 12; }
+    </style>
+  </defs>
+
+  <rect x="0" y="0" width="1200" height="640" rx="18" fill="#f8fafc"/>
+  <text x="44" y="50" class="title">Organon — One library. Every agent.</text>
+  <text x="44" y="78" class="sub">Pure safe Rust core · content-addressed diffs · link-only unlink · snapshot-pinned plans · reversible apply/undo</text>
+
+  <!-- Canonical library -->
+  <rect x="44" y="120" width="270" height="430" class="card"/>
+  <rect x="44" y="120" width="270" height="52" rx="12" fill="url(#brand)"/>
+  <text x="64" y="152" class="tag" fill="#ffffff" font-size="15">CANONICAL SKILL LIBRARY</text>
+  <text x="64" y="200" class="boxTitle">One source of truth</text>
+  <text x="64" y="222" class="boxSub">Each skill is a folder with SKILL.md</text>
+  <g>
+    <rect x="64" y="244" width="230" height="34" rx="7" fill="#f1f5f9"/><text x="78" y="266" class="mono">code-review/SKILL.md</text>
+    <rect x="64" y="286" width="230" height="34" rx="7" fill="#f1f5f9"/><text x="78" y="308" class="mono">sql-audit/SKILL.md</text>
+    <rect x="64" y="328" width="230" height="34" rx="7" fill="#f1f5f9"/><text x="78" y="350" class="mono">pytest-runner/scripts/</text>
+    <rect x="64" y="370" width="230" height="34" rx="7" fill="#f1f5f9"/><text x="78" y="392" class="mono">latex-format/references/</text>
+  </g>
+  <text x="64" y="438" class="boxSub">• tree_sha256 content fingerprints</text>
+  <text x="64" y="462" class="boxSub">• static skill-audit on every skill</text>
+  <text x="64" y="486" class="boxSub">• collections &amp; profiles (JSON)</text>
+  <text x="64" y="510" class="boxSub">• token cost = bytes / 4 (heuristic)</text>
+
+  <!-- Core engine middle column -->
+  <rect x="380" y="120" width="380" height="196" class="card" stroke="#2a7b6f"/>
+  <text x="402" y="152" class="boxTitle" fill="#1f6359">Link-safe Switcher</text>
+  <text x="402" y="174" class="boxSub">Preview diff → snapshot-pinned apply → undo</text>
+  <text x="402" y="204" class="mono">plan_id = H(selection, target hashes)</text>
+  <text x="402" y="230" class="boxSub">• unlink links only; sources never followed</text>
+  <text x="402" y="254" class="boxSub">• real dirs moved to backup, never deleted</text>
+  <text x="402" y="278" class="boxSub">• stale_plan (409) if target changed mid-review</text>
+  <text x="402" y="300" class="boxSub">• undo skips externally modified files</text>
+
+  <rect x="380" y="346" width="380" height="204" class="card" stroke="#1b365d"/>
+  <text x="402" y="378" class="boxTitle" fill="#1b365d">Skill Compiler &amp; Exporters</text>
+  <text x="402" y="400" class="boxSub">Explicit capability loss — never silent sync</text>
+  <g>
+    <rect x="402" y="418" width="160" height="30" rx="6" fill="#eef2ff"/><text x="414" y="438" class="mono">skill .zip (folder=name)</text>
+    <rect x="574" y="418" width="166" height="30" rx="6" fill="#eef2ff"/><text x="586" y="438" class="mono">plugin .zip (Claude)</text>
+    <rect x="402" y="456" width="160" height="30" rx="6" fill="#eef2ff"/><text x="414" y="476" class="mono">marketplace.json</text>
+    <rect x="574" y="456" width="166" height="30" rx="6" fill="#eef2ff"/><text x="586" y="476" class="mono">Markdown pack (.md)</text>
+  </g>
+  <text x="402" y="514" class="boxSub">Deterministic store-mode ZIP · SHA-256 on files</text>
+  <text x="402" y="536" class="boxSub">needs_confirmation gate before partial bundles</text>
+
+  <!-- Edges library <-> core -->
+  <path d="M 314 218 L 376 218" class="edge"/>
+  <path d="M 376 448 L 318 448" class="edge"/>
+  <path d="M 314 268 L 360 268 L 360 448 L 376 448" class="edge"/>
+
+  <!-- Right targets -->
+  <rect x="836" y="120" width="320" height="236" class="card"/>
+  <text x="856" y="150" class="tag" fill="#1f6359">LOCAL HARNESSES (VERIFIED ON DISK)</text>
+  <text x="856" y="176" class="boxTitle">Switch directly into harness dirs</text>
+  <text x="856" y="204" class="mono">Claude Code   ~/.claude/skills</text>
+  <text x="856" y="228" class="mono">.agents hub   ~/.agents/skills</text>
+  <text x="856" y="252" class="mono">Codex         ~/.codex/skills</text>
+  <text x="856" y="276" class="mono">OpenCode      ~/.opencode/skills</text>
+  <text x="856" y="300" class="mono">Gemini CLI    ~/.gemini/.../skills</text>
+  <text x="856" y="330" class="boxSub">● synced   ⛓ linked/shared   ◐ drifted   ○ off</text>
+
+  <rect x="836" y="386" width="320" height="164" class="card"/>
+  <text x="856" y="416" class="tag" fill="#1d4ed8">CLOUD APPS (EXPORTED · UNVERIFIED)</text>
+  <text x="856" y="442" class="boxTitle">Exported ≠ active in cloud</text>
+  <text x="856" y="468" class="boxSub">• Claude: Upload plugin ZIP / Git marketplace</text>
+  <text x="856" y="492" class="boxSub">• ChatGPT: Workspace GitHub Marketplace (Admin)</text>
+  <text x="856" y="516" class="boxSub">• ChatGPT Skills: upload &amp; platform review scan</text>
+  <text x="856" y="540" class="boxSub">Always labeled ↗ until verified in cloud app</text>
+
+  <path d="M 760 218 L 832 218" class="edge"/>
+  <path d="M 760 462 L 832 462" class="edge"/>
+
+  <!-- Bottom bar -->
+  <rect x="44" y="578" width="1112" height="42" rx="10" fill="#e8eef7"/>
+  <text x="64" y="605" class="sub" fill="#1b365d">Surfaces sharing one core:  React + Tauri 2 desktop app   ·   organon ui (loopback HTTP + token + CSP)   ·   organon CLI   ·   organon mcp (10 tools)</text>
+</svg>

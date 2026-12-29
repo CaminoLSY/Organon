@@ -110,7 +110,8 @@ def check_links(root, package=None):
     package = Path(package).resolve() if package else None
     errors, count = [], 0
     documents = {p.resolve(): p.read_text(encoding='utf-8')
-                 for p in root.rglob('*.md') if '.git' not in p.parts}
+                 for p in root.rglob('*.md')
+                 if not ({'.git', 'node_modules', 'target', 'dist', '.venv'} & set(p.parts))}
     anchors = {p: heading_ids(text) for p, text in documents.items()}
     for source, text in documents.items():
         try:

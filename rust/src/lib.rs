@@ -5,8 +5,12 @@
 //! The same library backs both the `organon` CLI and the `organon mcp` stdio
 //! server, so identical inputs produce identical receipts on every platform.
 
+pub mod api;
+pub mod compiler;
 pub mod context_pack;
 pub mod handoff;
+pub mod hub;
+pub mod hub_types;
 pub mod mcp;
 pub mod output;
 pub mod rational;
@@ -18,6 +22,7 @@ pub mod stats;
 pub mod table_probe;
 pub mod tools;
 pub mod two_by_two;
+pub mod web;
 
 /// Engine identifier embedded in every result envelope and result hash.
 pub const ENGINE: &str = "organon-rust";

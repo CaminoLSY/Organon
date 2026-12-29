@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "organon-agents"
-version = "0.1.0"
-description = "Open, portable agent skills and workflows for researchers and developers."
+version = "0.2.0"
+description = "Local-first cross-harness skill library manager, skill compiler, and verifiable context tools in Rust."
 requires-python = ">=3.10"
 license = "MIT"
 

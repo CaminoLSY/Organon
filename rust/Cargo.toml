@@ -1,9 +1,9 @@
 [package]
 name = "organon-tools"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "MIT"
-description = "Pure-Rust execution core for Organon: exact-rational statistics, two-by-two bounds, streaming CSV audits, mechanical skill audits, and an MCP stdio server with SHA-256 receipts."
+description = "Organon core library and CLI: cross-harness skill library management, skill compiler and exporters, link-safe switching with rollback, and an MCP stdio server."
 repository = "https://github.com/CaminoLSY/Organon-Agents"
 
 [lib]
@@ -21,8 +21,10 @@ num-bigint = "0.4"
 num-integer = "0.1"
 num-rational = "0.4"
 num-traits = "0.2"
+serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 sha2 = "0.10"
+getrandom = "0.2"
 
 [dev-dependencies]
 tempfile = "3"

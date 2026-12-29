@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Default capability for the Organon main window (core defaults only; API calls go through the app's own api_request command).",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

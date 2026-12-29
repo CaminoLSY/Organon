@@ -9,3 +9,9 @@ __pycache__/
 .venv/
 rust/target/
 target/
+node_modules/
+dist/
+desktop/dist/
+desktop/node_modules/
+desktop/src-tauri/target/
+.organon/

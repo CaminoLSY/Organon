@@ -58,9 +58,62 @@ jobs:
       - name: Build release binary
         shell: bash
         run: cargo build --release --manifest-path rust/Cargo.toml --locked
-      - name: Install MCP test client
+      - name: Install test client dependencies
         shell: bash
         run: python -m pip install "pytest==9.1.1" "mcp>=1.0"
-      - name: MCP integration tests
+      - name: Binary and MCP integration tests
         shell: bash
-        run: python -m pytest -q tests/test_rust_mcp.py
+        run: python -m pytest -q tests/test_rust_mcp.py tests/test_hub_cli.py tests/test_compiler_export.py tests/test_web_api.py
+
+  desktop:
+    name: desktop (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      CARGO_NET_LOCKED: "true"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1  # stable
+      - name: Install Linux WebKit dependencies
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev
+      - name: Install frontend dependencies
+        shell: bash
+        working-directory: desktop
+        run: npm ci
+      - name: Typecheck frontend
+        shell: bash
+        working-directory: desktop
+        run: npm run typecheck
+      - name: Build Tauri native binary (unbundled)
+        shell: bash
+        working-directory: desktop
+        run: npx tauri build --no-bundle
+      - name: Verify embedded web build and native binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f desktop/dist/index.html
+          test -f desktop/dist/app.js
+          test -f desktop/dist/app.css
+          BIN=""
+          for cand in \
+            "desktop/src-tauri/target/release/organon-desktop" \
+            "desktop/src-tauri/target/release/organon-desktop.exe" \
+            "desktop/src-tauri/target/release/Organon" \
+            "desktop/src-tauri/target/release/Organon.exe"; do
+            if [ -f "$cand" ]; then BIN="$cand"; break; fi
+          done
+          test -n "$BIN"
+          ls -lh "$BIN"

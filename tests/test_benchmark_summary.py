@@ -267,7 +267,13 @@ class CanonicalHashTests(unittest.TestCase):
         self.assertIn('"inner_rows_per_left_row":1.3333333333333333', BENCH.canonical_json(expected))
 
     def test_release_binary_result_hash_equals_python_canonical_hash(self):
-        binary = REPOSITORY / "rust" / "target" / "release" / ("organon.exe" if os.name == "nt" else "organon")
+        env_bin = os.environ.get("ORGANON_BIN")
+        if env_bin:
+            binary = Path(env_bin)
+            if not binary.is_file() and Path(f"{env_bin}.exe").is_file():
+                binary = Path(f"{env_bin}.exe")
+        else:
+            binary = REPOSITORY / "rust" / "target" / "release" / ("organon.exe" if os.name == "nt" else "organon")
         if not binary.is_file():
             self.skipTest("release binary not built")
         with tempfile.TemporaryDirectory() as directory:

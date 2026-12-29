@@ -1,0 +1,62 @@
+{
+  "binary_sha256": "5a91c618ce017df76fa908942869f6103b8d31e37ece7c86681aa1ee12bfd936",
+  "code_pin": {
+    "benchmarks/bench_skill_hub.py": "e81e3b1064f6efea92c62f03b3a9957d97b61e45a4aee5089d0b2a850ffd5a98",
+    "rust/Cargo.lock": "5705e5fab01b84d254dd652b3d871e0d66cb69829634c1df0c24ea07ea7420e8",
+    "rust/src/compiler/exporters.rs": "4ca22bf78587e9e874748b96c2e0b263f8dc1e1f07de6b1fec1386ead112f8e9",
+    "rust/src/compiler/mod.rs": "0febf59c20259822d60dad5d358d21dbf4104f61bcfcbb0f860a0edfb1b79381",
+    "rust/src/compiler/zip_store.rs": "4a361efd408b5e19318f1effd94a6f663009a228c926a316ab922ac874fbbac3",
+    "rust/src/hub/mod.rs": "8192a4cffc7a448cc20dc12c29f9006a52be1bd0f39c0f5ecb8cb98c0fd57273",
+    "rust/src/hub/plan.rs": "1b6e2676a69aa16d1eacfbadbc7ae90fbcfe45b40709c50bd3ec013e98c8348c",
+    "scripts/make_demo_workspace.py": "43bca0b425b1f59f7a82b535a8c4e4192cb67362d153d6e629796296a5c3e08a"
+  },
+  "environment": {
+    "machine": "AMD64",
+    "note": "CLI subprocess wall times include process start-up and JSON serialization.",
+    "os": "Windows-11-10.0.26300-SP0",
+    "python": "3.14.6"
+  },
+  "export_plugin_zip_4": {
+    "max_s": 0.028496,
+    "median_s": 0.027862,
+    "min_s": 0.027073
+  },
+  "export_skill_zip_4": {
+    "max_s": 0.036733,
+    "median_s": 0.035176,
+    "min_s": 0.034267
+  },
+  "matrix_scan": {
+    "max_s": 0.09518,
+    "median_s": 0.09198,
+    "min_s": 0.088956
+  },
+  "schema": "organon.skill-hub-bench.v1",
+  "switch_apply": {
+    "max_s": 0.090719,
+    "median_s": 0.086629,
+    "min_s": 0.084132
+  },
+  "switch_plan": {
+    "max_s": 0.03076,
+    "median_s": 0.030234,
+    "min_s": 0.0286
+  },
+  "switch_undo": {
+    "max_s": 0.12295,
+    "median_s": 0.119681,
+    "min_s": 0.113363
+  },
+  "trials": 7,
+  "verification": {
+    "deterministic_zip_and_testzip_trials": 7,
+    "undo_restores_exact_tree_count": 7
+  },
+  "verified": true,
+  "workload": {
+    "demo_targets": 7,
+    "library_skills": 14,
+    "switch_skills_per_cycle": 5,
+    "switch_trial_isolation": "fresh workspace and target copy per trial"
+  }
+}

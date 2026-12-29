@@ -7,11 +7,14 @@
 
 use clap::{Args, Parser, Subcommand};
 use organon_core::{
-    handoff, mcp, output, runtime, runtime_verify, tools, ToolError, DEFAULT_MAX_BYTES,
+    compiler, handoff, hub,
+    hub_types::{canonicalize_lenient, HubContext, TargetSpec},
+    mcp, output, runtime, runtime_verify, tools, web, ToolError, DEFAULT_MAX_BYTES,
 };
 use serde_json::{json, Map, Value};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
 
 #[derive(Parser, Debug)]
 #[command(
@@ -62,6 +65,15 @@ enum Command {
     RuntimeVerify(RuntimeVerifyArgs),
     /// Run the MCP stdio server (newline-delimited JSON-RPC 2.0).
     Mcp(McpArgs),
+    /// Discover, inspect and switch skills across local harness targets (hub engine).
+    Hub(HubArgs),
+    /// Export skills as zip, plugin, marketplace or markdown bundles.
+    Export(ExportArgs),
+    /// Write a marketplace tree into a local git repository, optionally commit and push.
+    #[command(name = "publish-github")]
+    PublishGithub(PublishGithubArgs),
+    /// Serve the local Organon Hub web UI on loopback.
+    Ui(UiArgs),
 }
 
 #[derive(Subcommand, Debug)]
@@ -376,6 +388,566 @@ struct McpArgs {
     /// Server-side per-file byte cap; clients may tighten but not widen it.
     #[arg(long = "max-bytes", default_value_t = DEFAULT_MAX_BYTES)]
     max_bytes: u64,
+    /// Skill library directory for the read-only hub MCP tools (default: --root).
+    #[arg(long)]
+    library: Option<PathBuf>,
+}
+
+#[derive(Args, Debug)]
+struct HubArgs {
+    #[command(subcommand)]
+    command: HubCommand,
+}
+
+#[derive(Subcommand, Debug)]
+enum HubCommand {
+    /// Discover conventional harness skill directories under a home directory.
+    Discover(HubDiscoverArgs),
+    /// Print the hub matrix: library, targets, statuses, conflicts and summary.
+    Matrix(HubContextArgs),
+    /// Compute a deterministic switch plan without writing to targets.
+    Plan(HubSelectArgs),
+    /// Apply a previewed plan after re-checking target state (expected plan id).
+    Apply(HubApplyArgs),
+    /// Undo a recorded transaction, skipping externally modified entries.
+    Undo(HubUndoArgs),
+    /// List recent transactions with live rollback status.
+    History(HubContextArgs),
+}
+
+#[derive(Args, Debug)]
+struct HubDiscoverArgs {
+    /// Home directory to scan (default: user home from USERPROFILE/HOME).
+    #[arg(long)]
+    home: Option<PathBuf>,
+}
+
+#[derive(Args, Debug, Clone)]
+struct HubContextArgs {
+    /// Skill library directory (default: current directory).
+    #[arg(long)]
+    library: Option<PathBuf>,
+    /// Workspace directory holding `.organon/` state (default: library directory).
+    #[arg(long)]
+    workspace: Option<PathBuf>,
+    /// Additional allowed root for apply/undo (repeatable).
+    #[arg(long = "allow-dir")]
+    allow_dir: Vec<PathBuf>,
+    /// Ad-hoc target skills directory for this invocation only (repeatable; stateless).
+    #[arg(long = "target-dirs")]
+    target_dirs: Vec<PathBuf>,
+    /// Home directory used for target discovery when no targets file exists.
+    #[arg(long)]
+    home: Option<PathBuf>,
+}
+
+#[derive(Args, Debug)]
+struct HubSelectArgs {
+    /// Target id to plan changes for.
+    #[arg(long)]
+    target: String,
+    /// Complete desired library skills, comma-separated (omit for incremental mode).
+    #[arg(long)]
+    skills: Option<String>,
+    /// Collection name used when --skills is omitted.
+    #[arg(long)]
+    collection: Option<String>,
+    /// Mounted skills to turn off (comma-separated, including non-library entries).
+    #[arg(long = "remove-skills")]
+    remove_skills: Option<String>,
+    /// Remove organon-managed entries absent from the desired skills list.
+    #[arg(long = "prune-managed")]
+    prune_managed: bool,
+    /// Content placement: copy (default), link or auto.
+    #[arg(long = "link-mode", default_value = "copy")]
+    link_mode: String,
+    #[command(flatten)]
+    ctx: HubContextArgs,
+}
+
+#[derive(Args, Debug)]
+struct HubApplyArgs {
+    #[command(flatten)]
+    select: HubSelectArgs,
+    /// Plan id printed by `organon hub plan` (required).
+    #[arg(long = "expected-plan-id")]
+    expected_plan_id: String,
+}
+
+#[derive(Args, Debug)]
+struct HubUndoArgs {
+    /// Transaction id printed by `organon hub apply`.
+    #[arg(long)]
+    txn: String,
+    #[command(flatten)]
+    ctx: HubContextArgs,
+}
+
+#[derive(Args, Debug)]
+struct ExportArgs {
+    /// Export format: skill_zip, plugin_zip, marketplace, markdown.
+    #[arg(long)]
+    format: String,
+    /// Comma-separated skill names.
+    #[arg(long)]
+    skills: Option<String>,
+    /// Collection name (used when --skills is omitted).
+    #[arg(long)]
+    collection: Option<String>,
+    /// Plugin/bundle name for plugin_zip, marketplace and markdown formats.
+    #[arg(long = "plugin-name")]
+    plugin_name: Option<String>,
+    /// Human display name for plugin/marketplace metadata.
+    #[arg(long = "display-name")]
+    display_name: Option<String>,
+    /// Output directory (default: workspace `.organon/exports`).
+    #[arg(long = "out-dir")]
+    out_dir: Option<PathBuf>,
+    /// Write partial bundles with an explicit degradation list instead of preview-only.
+    #[arg(long = "allow-partial")]
+    allow_partial: bool,
+    /// Marketplace format: claude (default) or codex.
+    #[arg(long = "marketplace-format")]
+    marketplace_format: Option<String>,
+    /// Markdown export byte budget.
+    #[arg(long = "budget-bytes")]
+    budget_bytes: Option<u64>,
+    /// Open the official import page after a successful export.
+    #[arg(long = "open-import-page")]
+    open_import_page: bool,
+    #[command(flatten)]
+    ctx_args: HubContextArgs,
+}
+
+#[derive(Args, Debug)]
+struct PublishGithubArgs {
+    /// Local git repository directory inside allowed roots.
+    #[arg(long = "repo-dir")]
+    repo_dir: PathBuf,
+    /// Comma-separated skill names.
+    #[arg(long)]
+    skills: Option<String>,
+    /// Collection name (used when --skills is omitted).
+    #[arg(long)]
+    collection: Option<String>,
+    /// Plugin name inside the marketplace.
+    #[arg(long = "plugin-name")]
+    plugin_name: Option<String>,
+    /// Human display name for plugin metadata.
+    #[arg(long = "display-name")]
+    display_name: Option<String>,
+    /// Marketplace format: claude (default) or codex.
+    #[arg(long = "marketplace-format", visible_alias = "format")]
+    marketplace_format: Option<String>,
+    /// Optional relative subdirectory inside the repository.
+    #[arg(long)]
+    subdir: Option<String>,
+    /// Commit message override.
+    #[arg(long = "commit-message")]
+    commit_message: Option<String>,
+    /// Write files without committing.
+    #[arg(long = "no-commit")]
+    no_commit: bool,
+    /// Push the commit to the upstream branch (default: never push).
+    #[arg(long)]
+    push: bool,
+    /// Allow publishing into a repository with uncommitted changes.
+    #[arg(long = "allow-dirty")]
+    allow_dirty: bool,
+    #[command(flatten)]
+    ctx_args: HubContextArgs,
+}
+
+#[derive(Args, Debug)]
+struct UiArgs {
+    /// Loopback port (0 picks a free port).
+    #[arg(long, default_value_t = 0)]
+    port: u16,
+    /// Session token (default: freshly generated random hex).
+    #[arg(long)]
+    token: Option<String>,
+    /// Do not open a browser window.
+    #[arg(long = "no-open")]
+    no_open: bool,
+    #[command(flatten)]
+    ctx_args: HubContextArgs,
+}
+
+fn system_home() -> Option<PathBuf> {
+    std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+        .filter(|path| !path.as_os_str().is_empty())
+}
+
+fn slugify_target_id(path: &Path) -> String {
+    let base = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let mut out = String::new();
+    for ch in base.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+        } else if !out.is_empty() && !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    let trimmed: String = out
+        .trim_matches('-')
+        .chars()
+        .take(40)
+        .collect::<String>()
+        .trim_matches('-')
+        .to_string();
+    if trimmed.is_empty() {
+        "target".to_string()
+    } else {
+        trimmed
+    }
+}
+
+fn build_hub_ctx(
+    args: &HubContextArgs,
+    include_home_always: bool,
+) -> Result<HubContext, ToolError> {
+    let cwd = std::env::current_dir()
+        .map_err(|err| ToolError::io(format!("cannot read current directory: {err}")))?;
+    let library_raw = args.library.clone().unwrap_or_else(|| PathBuf::from("."));
+    let library_abs = if library_raw.is_absolute() {
+        library_raw
+    } else {
+        cwd.join(library_raw)
+    };
+    let library_dir = canonicalize_lenient(&library_abs)?;
+    let workspace_dir = match &args.workspace {
+        Some(path) => {
+            let abs = if path.is_absolute() {
+                path.clone()
+            } else {
+                cwd.join(path)
+            };
+            canonicalize_lenient(&abs)?
+        }
+        None => library_dir.clone(),
+    };
+    let home_abs = match args.home.clone().or_else(system_home) {
+        Some(home) => {
+            let abs = if home.is_absolute() {
+                home
+            } else {
+                cwd.join(home)
+            };
+            canonicalize_lenient(&abs).unwrap_or(abs)
+        }
+        None => cwd.clone(),
+    };
+    let mut targets: Vec<TargetSpec> = Vec::new();
+    let ad_hoc = !args.target_dirs.is_empty();
+    if ad_hoc {
+        let mut used: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        for (index, dir) in args.target_dirs.iter().enumerate() {
+            let abs = if dir.is_absolute() {
+                dir.clone()
+            } else {
+                cwd.join(dir)
+            };
+            let resolved = canonicalize_lenient(&abs).unwrap_or(abs);
+            let base_id = slugify_target_id(&resolved);
+            let mut id = base_id.clone();
+            let mut suffix = 2usize;
+            while !used.insert(id.clone()) {
+                id = format!("{base_id}-{suffix}");
+                suffix += 1;
+            }
+            targets.push(TargetSpec {
+                id,
+                label: format!("ad-hoc target #{}", index + 1),
+                kind: "custom".to_string(),
+                skills_dir: resolved,
+                instructions_file: None,
+                mcp_file: None,
+                cloud: false,
+            });
+        }
+    } else {
+        let targets_file = workspace_dir.join(".organon").join("targets.json");
+        if targets_file.is_file() {
+            let text = std::fs::read_to_string(&targets_file)
+                .map_err(|err| ToolError::io(format!("unable to read targets file: {err}")))?;
+            let document: Value = serde_json::from_str(&text).map_err(|err| {
+                ToolError::invalid(format!("targets file is not valid JSON: {err}"))
+            })?;
+            let list = document
+                .get("targets")
+                .cloned()
+                .ok_or_else(|| ToolError::invalid("targets file must contain a 'targets' array"))?;
+            targets = serde_json::from_value::<Vec<TargetSpec>>(list).map_err(|err| {
+                ToolError::invalid(format!("targets file has invalid target entries: {err}"))
+            })?;
+        } else {
+            targets = hub::discover_targets(&home_abs);
+        }
+    }
+    let mut roots: Vec<PathBuf> = vec![library_dir.clone(), workspace_dir.clone()];
+    if (include_home_always || !ad_hoc) && home_abs.exists() {
+        if let Ok(canonical) = home_abs.canonicalize() {
+            roots.push(canonical);
+        }
+    }
+    for extra in &args.allow_dir {
+        let abs = if extra.is_absolute() {
+            extra.clone()
+        } else {
+            cwd.join(extra)
+        };
+        match canonicalize_lenient(&abs) {
+            Ok(canonical) => roots.push(canonical),
+            Err(_) => roots.push(abs),
+        }
+    }
+    let mut ctx = HubContext::new(library_dir, workspace_dir, targets);
+    ctx.allowed_roots = roots;
+    Ok(ctx)
+}
+
+fn split_comma_list(text: &str) -> Vec<String> {
+    text.split(',')
+        .map(|part| part.trim().to_string())
+        .filter(|part| !part.is_empty())
+        .collect()
+}
+
+fn hub_selection_json(args: &HubSelectArgs) -> Result<Value, ToolError> {
+    if args.skills.is_some() && args.collection.is_some() {
+        return Err(ToolError::invalid(
+            "use either --skills or --collection, not both",
+        ));
+    }
+    let mut map = Map::new();
+    map.insert("target_id".to_string(), json!(args.target));
+    if let Some(skills) = &args.skills {
+        map.insert("skills".to_string(), json!(split_comma_list(skills)));
+    } else if let Some(collection) = &args.collection {
+        map.insert("collection".to_string(), json!(collection));
+    }
+    if let Some(remove) = &args.remove_skills {
+        map.insert("remove_skills".to_string(), json!(split_comma_list(remove)));
+    }
+    if args.prune_managed {
+        map.insert("prune_managed".to_string(), json!(true));
+    }
+    map.insert("link_mode".to_string(), json!(args.link_mode));
+    Ok(Value::Object(map))
+}
+
+fn execute_hub_command(args: HubArgs) -> Result<Value, ToolError> {
+    match args.command {
+        HubCommand::Discover(discover) => {
+            let cwd = std::env::current_dir()
+                .map_err(|err| ToolError::io(format!("cannot read current directory: {err}")))?;
+            let home_raw = discover
+                .home
+                .or_else(system_home)
+                .unwrap_or_else(|| PathBuf::from("."));
+            let home_abs = if home_raw.is_absolute() {
+                home_raw
+            } else {
+                cwd.join(home_raw)
+            };
+            let home = canonicalize_lenient(&home_abs).unwrap_or(home_abs);
+            let targets = hub::discover_targets(&home);
+            Ok(json!({ "targets": targets }))
+        }
+        HubCommand::Matrix(ctx_args) => {
+            let ctx = build_hub_ctx(&ctx_args, false)?;
+            hub::matrix(&ctx)
+        }
+        HubCommand::Plan(select) => {
+            let ctx = build_hub_ctx(&select.ctx, false)?;
+            let request = hub_selection_json(&select)?;
+            hub::plan(&ctx, &request)
+        }
+        HubCommand::Apply(apply_args) => {
+            let ctx = build_hub_ctx(&apply_args.select.ctx, false)?;
+            let mut request = hub_selection_json(&apply_args.select)?;
+            if let Value::Object(map) = &mut request {
+                map.insert(
+                    "expected_plan_id".to_string(),
+                    json!(apply_args.expected_plan_id),
+                );
+            }
+            hub::apply(&ctx, &request)
+        }
+        HubCommand::Undo(undo_args) => {
+            let ctx = build_hub_ctx(&undo_args.ctx, false)?;
+            hub::undo(&ctx, &undo_args.txn)
+        }
+        HubCommand::History(ctx_args) => {
+            let ctx = build_hub_ctx(&ctx_args, false)?;
+            hub::history(&ctx)
+        }
+    }
+}
+
+fn export_request_json(args: &ExportArgs) -> Result<Value, ToolError> {
+    if args.skills.is_some() && args.collection.is_some() {
+        return Err(ToolError::invalid(
+            "use either --skills or --collection, not both",
+        ));
+    }
+    let cwd = std::env::current_dir()
+        .map_err(|err| ToolError::io(format!("cannot read current directory: {err}")))?;
+    let mut map = Map::new();
+    map.insert("format".to_string(), json!(args.format));
+    if let Some(skills) = &args.skills {
+        map.insert("skills".to_string(), json!(split_comma_list(skills)));
+    } else if let Some(collection) = &args.collection {
+        map.insert("collection".to_string(), json!(collection));
+    }
+    if let Some(name) = &args.plugin_name {
+        map.insert("plugin_name".to_string(), json!(name));
+    }
+    if let Some(name) = &args.display_name {
+        map.insert("display_name".to_string(), json!(name));
+    }
+    if let Some(out_dir) = &args.out_dir {
+        let abs = if out_dir.is_absolute() {
+            out_dir.clone()
+        } else {
+            cwd.join(out_dir)
+        };
+        map.insert("out_dir".to_string(), json!(abs.to_string_lossy()));
+    }
+    if args.allow_partial {
+        map.insert("allow_partial".to_string(), json!(true));
+    }
+    if let Some(format) = &args.marketplace_format {
+        map.insert("marketplace_format".to_string(), json!(format));
+    }
+    if let Some(budget) = args.budget_bytes {
+        map.insert("budget_bytes".to_string(), json!(budget));
+    }
+    Ok(Value::Object(map))
+}
+
+fn spawn_opener(url: &str) {
+    #[cfg(windows)]
+    {
+        let _ = std::process::Command::new("cmd")
+            .args(["/c", "start", "", url])
+            .spawn();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("open").arg(url).spawn();
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
+        let _ = url;
+    }
+}
+
+fn execute_export(args: ExportArgs) -> Result<Value, ToolError> {
+    let ctx = build_hub_ctx(&args.ctx_args, false)?;
+    let request = export_request_json(&args)?;
+    let result = compiler::export(&ctx, &request)?;
+    if args.open_import_page
+        && result.get("needs_confirmation").and_then(Value::as_bool) != Some(true)
+    {
+        let format = request.get("format").and_then(Value::as_str).unwrap_or("");
+        let marketplace = request
+            .get("marketplace_format")
+            .and_then(Value::as_str)
+            .unwrap_or("claude");
+        let url = if (format == "plugin_zip" || format == "marketplace") && marketplace == "codex" {
+            "https://chatgpt.com/plugins"
+        } else {
+            "https://claude.ai/plugins"
+        };
+        spawn_opener(url);
+    }
+    Ok(result)
+}
+
+fn execute_publish_github(args: PublishGithubArgs) -> Result<Value, ToolError> {
+    if args.skills.is_some() && args.collection.is_some() {
+        return Err(ToolError::invalid(
+            "use either --skills or --collection, not both",
+        ));
+    }
+    let ctx = build_hub_ctx(&args.ctx_args, false)?;
+    let cwd = std::env::current_dir()
+        .map_err(|err| ToolError::io(format!("cannot read current directory: {err}")))?;
+    let repo_abs = if args.repo_dir.is_absolute() {
+        args.repo_dir.clone()
+    } else {
+        cwd.join(&args.repo_dir)
+    };
+    let repo_dir = hub::links::strip_verbatim_prefix(&canonicalize_lenient(&repo_abs)?);
+    let mut map = Map::new();
+    map.insert("repo_dir".to_string(), json!(repo_dir.to_string_lossy()));
+    map.insert(
+        "format".to_string(),
+        json!(args
+            .marketplace_format
+            .clone()
+            .unwrap_or_else(|| "claude".to_string())),
+    );
+    if let Some(skills) = &args.skills {
+        map.insert("skills".to_string(), json!(split_comma_list(skills)));
+    } else if let Some(collection) = &args.collection {
+        map.insert("collection".to_string(), json!(collection));
+    }
+    if let Some(name) = &args.plugin_name {
+        map.insert("plugin_name".to_string(), json!(name));
+    }
+    if let Some(name) = &args.display_name {
+        map.insert("display_name".to_string(), json!(name));
+    }
+    if let Some(subdir) = &args.subdir {
+        map.insert("subdir".to_string(), json!(subdir));
+    }
+    if let Some(message) = &args.commit_message {
+        map.insert("commit_message".to_string(), json!(message));
+    }
+    map.insert("commit".to_string(), json!(!args.no_commit));
+    map.insert("push".to_string(), json!(args.push));
+    map.insert("allow_dirty".to_string(), json!(args.allow_dirty));
+    compiler::publish_git(&ctx, &Value::Object(map))
+}
+
+fn execute_ui(args: UiArgs, out_is_some: bool) -> Result<(), ToolError> {
+    if out_is_some {
+        return Err(ToolError::invalid(
+            "--out is not supported by the ui subcommand",
+        ));
+    }
+    let ctx = build_hub_ctx(&args.ctx_args, true)?;
+    let token = args.token.unwrap_or_else(web::generate_token);
+    let port = if args.port == 0 {
+        match std::net::TcpListener::bind("127.0.0.1:0") {
+            Ok(listener) => listener
+                .local_addr()
+                .map(|address| address.port())
+                .unwrap_or(0),
+            Err(_) => 0,
+        }
+    } else {
+        args.port
+    };
+    if !args.no_open && port != 0 {
+        let url = format!("http://127.0.0.1:{port}/?token={token}");
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            spawn_opener(&url);
+        });
+    }
+    web::serve(Arc::new(ctx), port, token)
 }
 
 fn load_input_json(spec: &str) -> Result<Value, ToolError> {
@@ -883,6 +1455,9 @@ fn run(cli: Cli) -> Result<(), ToolError> {
                 ));
             }
             let mut state = mcp::McpState::new(&args.root, args.max_bytes)?;
+            if let Some(library) = &args.library {
+                state = state.with_library(library)?;
+            }
             eprintln!(
                 "organon mcp {}: serving newline-delimited JSON-RPC 2.0 on stdio (sandbox root configured, max_bytes={})",
                 organon_core::VERSION,
@@ -1022,6 +1597,13 @@ fn run(cli: Cli) -> Result<(), ToolError> {
                 }
             };
             emit(&envelope, out.as_ref(), force)?;
+            return Ok(());
+        }
+        Command::Hub(args) => execute_hub_command(args)?,
+        Command::Export(args) => execute_export(args)?,
+        Command::PublishGithub(args) => execute_publish_github(args)?,
+        Command::Ui(args) => {
+            execute_ui(args, out.is_some())?;
             return Ok(());
         }
     };

@@ -17,6 +17,7 @@
 //! * The handler is factored into `handle_line` so the whole loop can be
 //!   unit-tested without spawning processes.
 
+use crate::hub_types::{HubContext, TargetSpec};
 use crate::table_probe::canonical_root;
 use crate::{tools, ToolError, VERSION};
 use serde_json::{json, Map, Value};
@@ -30,10 +31,15 @@ pub const SUPPORTED_PROTOCOL_VERSIONS: [&str; 4] =
 /// Fallback protocol version when the client requests something unknown.
 pub const DEFAULT_PROTOCOL_VERSION: &str = "2025-06-18";
 
-/// Server state: the sandbox root and the server-side byte cap.
+/// Server state: the sandbox root, the skill library root and the server-side byte cap.
+///
+/// `library` defaults to `root` so `organon mcp --root <library>` works without
+/// extra flags; callers that keep skills elsewhere point `library` at them with
+/// [`McpState::with_library`].
 #[derive(Debug, Clone)]
 pub struct McpState {
     pub root: std::path::PathBuf,
+    pub library: std::path::PathBuf,
     pub max_bytes: u64,
 }
 
@@ -41,9 +47,16 @@ impl McpState {
     pub fn new(root: &Path, max_bytes: u64) -> Result<Self, ToolError> {
         let canonical = canonical_root(root)?;
         Ok(Self {
+            library: canonical.clone(),
             root: canonical,
             max_bytes,
         })
+    }
+
+    /// Point the read-only skill library tools at a directory other than `root`.
+    pub fn with_library(mut self, library: &Path) -> Result<Self, ToolError> {
+        self.library = canonical_root(library)?;
+        Ok(self)
     }
 }
 
@@ -275,8 +288,150 @@ pub fn tool_definitions() -> Value {
                 "required": ["handoff_json"],
                 "additionalProperties": false
             }
+        },
+        {
+            "name": "organon_search_skills",
+            "description": "Read-only search of the skill library by name, description and SKILL.md body. Returns ranked matches with heuristic token estimates (SKILL.md bytes / 4) inside a SHA-256 receipt envelope. Does not modify any files.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "default": "", "description": "Search words; an empty query lists library skills in name order."},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 10, "description": "Maximum results to return (1..=50, default 10)."}
+                },
+                "required": [],
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "organon_get_skill",
+            "description": "Read-only fetch of one library skill's SKILL.md content (UTF-8, byte-capped on a character boundary) and its references/ file list. Names with path separators, traversal or hidden prefixes are rejected inside the sandboxed library root. Returns a SHA-256 receipt envelope.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "minLength": 1, "description": "Skill directory name or frontmatter name inside the library."},
+                    "max_bytes": {"type": "integer", "minimum": 1, "maximum": 262144, "default": 65536, "description": "Maximum SKILL.md bytes to return (default 65536, capped at 262144)."}
+                },
+                "required": ["name"],
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "organon_hub_matrix",
+            "description": "Read-only hub matrix across the configured skill library and target harnesses: library digests, mounted skills per target, link topology, conflicts and summary counts, inside a SHA-256 receipt envelope. Does not modify targets or files.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {},
+                "required": [],
+                "additionalProperties": false
+            }
         }
     ])
+}
+
+fn load_saved_targets(path: &Path) -> Option<Vec<TargetSpec>> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let value: Value = serde_json::from_str(&text).ok()?;
+    let array = value
+        .get("targets")
+        .and_then(Value::as_array)
+        .cloned()
+        .or_else(|| value.as_array().cloned())?;
+    Some(
+        array
+            .into_iter()
+            .filter_map(|item| serde_json::from_value(item).ok())
+            .collect(),
+    )
+}
+
+fn hub_context_for(state: &McpState) -> HubContext {
+    let workspace = state.root.clone();
+    let targets_file = workspace.join(".organon").join("targets.json");
+    let targets = load_saved_targets(&targets_file)
+        .unwrap_or_else(|| crate::hub::discover_targets(&workspace));
+    HubContext::new(state.library.clone(), workspace, targets)
+}
+
+fn reject_unknown_arguments(args: &Value, allowed: &[&str]) -> Result<(), ToolError> {
+    let object = args
+        .as_object()
+        .ok_or_else(|| ToolError::invalid("arguments must be a JSON object"))?;
+    for key in object.keys() {
+        if !allowed.contains(&key.as_str()) {
+            return Err(ToolError::invalid(format!("unknown argument: {key}")));
+        }
+    }
+    Ok(())
+}
+
+fn run_search_skills(state: &McpState, args: &Value) -> Result<Value, ToolError> {
+    reject_unknown_arguments(args, &["query", "limit"])?;
+    let query = match args.get("query") {
+        None | Some(Value::Null) => "",
+        Some(Value::String(text)) => text.as_str(),
+        Some(_) => return Err(ToolError::invalid("query must be a string")),
+    };
+    let limit = match args.get("limit") {
+        None | Some(Value::Null) => 10usize,
+        Some(value) => {
+            let number = value
+                .as_i64()
+                .ok_or_else(|| ToolError::invalid("limit must be an integer between 1 and 50"))?;
+            if !(1..=50).contains(&number) {
+                return Err(ToolError::invalid(
+                    "limit must be an integer between 1 and 50",
+                ));
+            }
+            number as usize
+        }
+    };
+    let ctx = hub_context_for(state);
+    let result = crate::compiler::search_skills(&ctx, query, limit)?;
+    let input = json!({"query": query, "limit": limit});
+    Ok(crate::receipt::finish("search-skills", &input, result))
+}
+
+fn run_get_skill(state: &McpState, args: &Value) -> Result<Value, ToolError> {
+    reject_unknown_arguments(args, &["name", "max_bytes"])?;
+    let name = args
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| ToolError::invalid("name must be a non-empty string"))?;
+    let max_bytes = match args.get("max_bytes") {
+        None | Some(Value::Null) => crate::compiler::DEFAULT_SKILL_CONTENT_BYTES,
+        Some(value) => {
+            let number = value
+                .as_i64()
+                .ok_or_else(|| ToolError::invalid("max_bytes must be a positive integer"))?;
+            if number < 1 || number as u64 > crate::compiler::MAX_SKILL_CONTENT_BYTES as u64 {
+                return Err(ToolError::invalid(format!(
+                    "max_bytes must be between 1 and {}",
+                    crate::compiler::MAX_SKILL_CONTENT_BYTES
+                )));
+            }
+            number as usize
+        }
+    };
+    let ctx = hub_context_for(state);
+    let result = crate::compiler::get_skill_content(&ctx, name, max_bytes)?;
+    let input = json!({"name": name, "max_bytes": max_bytes});
+    Ok(crate::receipt::finish("get-skill", &input, result))
+}
+
+fn run_hub_matrix(state: &McpState, args: &Value) -> Result<Value, ToolError> {
+    reject_unknown_arguments(args, &[])?;
+    let ctx = hub_context_for(state);
+    let matrix = crate::hub::matrix(&ctx)?;
+    Ok(crate::receipt::finish("hub-matrix", &json!({}), matrix))
+}
+
+enum ToolRoute {
+    Registry(&'static str),
+    SearchSkills,
+    GetSkill,
+    HubMatrix,
 }
 
 fn call_tool(state: &McpState, params: &Value) -> Result<Value, RpcError> {
@@ -294,14 +449,17 @@ fn call_tool(state: &McpState, params: &Value) -> Result<Value, RpcError> {
         Some(_) => return Err(invalid_params("params.arguments must be an object")),
     };
 
-    let registry_name = match name {
-        "organon_eval_stats" => "eval-stats",
-        "organon_two_by_two" => "two-by-two",
-        "organon_table_probe" => "table-probe",
-        "organon_skill_audit" => "skill-audit",
-        "organon_context_pack" => "context-pack",
-        "organon_handoff_create" => "handoff-create",
-        "organon_resume" => "resume",
+    let route = match name {
+        "organon_eval_stats" => ToolRoute::Registry("eval-stats"),
+        "organon_two_by_two" => ToolRoute::Registry("two-by-two"),
+        "organon_table_probe" => ToolRoute::Registry("table-probe"),
+        "organon_skill_audit" => ToolRoute::Registry("skill-audit"),
+        "organon_context_pack" => ToolRoute::Registry("context-pack"),
+        "organon_handoff_create" => ToolRoute::Registry("handoff-create"),
+        "organon_resume" => ToolRoute::Registry("resume"),
+        "organon_search_skills" => ToolRoute::SearchSkills,
+        "organon_get_skill" => ToolRoute::GetSkill,
+        "organon_hub_matrix" => ToolRoute::HubMatrix,
         other => {
             return Err(RpcError {
                 code: -32602,
@@ -309,12 +467,18 @@ fn call_tool(state: &McpState, params: &Value) -> Result<Value, RpcError> {
             })
         }
     };
-    let outcome: Result<Value, ToolError> = tools::execute_named_tool_with_table_cap(
-        registry_name,
-        &Value::Object(arguments.clone()),
-        &state.root,
-        Some(state.max_bytes),
-    );
+    let arguments_value = Value::Object(arguments.clone());
+    let outcome: Result<Value, ToolError> = match route {
+        ToolRoute::Registry(registry_name) => tools::execute_named_tool_with_table_cap(
+            registry_name,
+            &arguments_value,
+            &state.root,
+            Some(state.max_bytes),
+        ),
+        ToolRoute::SearchSkills => run_search_skills(state, &arguments_value),
+        ToolRoute::GetSkill => run_get_skill(state, &arguments_value),
+        ToolRoute::HubMatrix => run_hub_matrix(state, &arguments_value),
+    };
 
     Ok(match outcome {
         Ok(envelope) => json!({
@@ -541,7 +705,10 @@ mod tests {
                 "organon_skill_audit",
                 "organon_context_pack",
                 "organon_handoff_create",
-                "organon_resume"
+                "organon_resume",
+                "organon_search_skills",
+                "organon_get_skill",
+                "organon_hub_matrix"
             ]
         );
         for tool in tools {
@@ -1030,5 +1197,153 @@ mod tests {
             json!([{"path": "../outside.txt", "reason": "sandbox_escape"}])
         );
         assert_eq!(blocked["result"]["counts"]["unchanged"], 0);
+    }
+
+    #[test]
+    fn hub_library_tools_are_read_only_receipted_and_sandboxed() {
+        let outer = tempfile::tempdir().unwrap();
+        let root = outer.path().join("library");
+        fs::create_dir_all(root.join("demo-skill/references")).unwrap();
+        fs::write(
+            root.join("demo-skill/SKILL.md"),
+            "---\nname: demo-skill\ndescription: Demo alpha helper\n---\n\n# Demo\nUse alpha words.\n",
+        )
+        .unwrap();
+        fs::write(root.join("demo-skill/references/guide.md"), "# Guide\n").unwrap();
+        let mut state = state(&root);
+
+        let listed = request(&mut state, 1, "tools/list", json!({}));
+        let tools = listed["result"]["tools"].as_array().unwrap();
+        let search_tool = tools
+            .iter()
+            .find(|tool| tool["name"] == "organon_search_skills")
+            .unwrap();
+        assert!(search_tool["description"]
+            .as_str()
+            .unwrap()
+            .contains("Read-only"));
+        assert_eq!(search_tool["inputSchema"]["required"], json!([]));
+        let get_tool = tools
+            .iter()
+            .find(|tool| tool["name"] == "organon_get_skill")
+            .unwrap();
+        assert_eq!(get_tool["inputSchema"]["required"], json!(["name"]));
+        let matrix_tool = tools
+            .iter()
+            .find(|tool| tool["name"] == "organon_hub_matrix")
+            .unwrap();
+        assert_eq!(matrix_tool["inputSchema"]["properties"], json!({}));
+        assert_eq!(matrix_tool["inputSchema"]["additionalProperties"], false);
+        assert!(matrix_tool["description"]
+            .as_str()
+            .unwrap()
+            .contains("Read-only"));
+
+        let found = envelope_from(&call_tool_args(
+            &mut state,
+            "organon_search_skills",
+            json!({"query": "alpha"}),
+        ));
+        assert_eq!(found["tool"], "search-skills");
+        assert_eq!(found["result"]["count"], 1);
+        assert_eq!(found["result"]["results"][0]["name"], "demo-skill");
+        assert_eq!(found["result"]["results"][0]["score"], 3);
+        let repeated = envelope_from(&call_tool_args(
+            &mut state,
+            "organon_search_skills",
+            json!({"query": "alpha", "limit": 5}),
+        ));
+        assert_eq!(
+            found["receipt"]["result_sha256"],
+            repeated["receipt"]["result_sha256"]
+        );
+        let listed_all = envelope_from(&call_tool_args(
+            &mut state,
+            "organon_search_skills",
+            json!({}),
+        ));
+        assert_eq!(listed_all["result"]["count"], 1);
+        assert_eq!(listed_all["result"]["results"][0]["score"], 0);
+
+        let content = envelope_from(&call_tool_args(
+            &mut state,
+            "organon_get_skill",
+            json!({"name": "demo-skill", "max_bytes": 20}),
+        ));
+        assert_eq!(content["tool"], "get-skill");
+        assert_eq!(content["result"]["name"], "demo-skill");
+        assert_eq!(content["result"]["truncated"], true);
+        assert_eq!(content["result"]["returned_bytes"], 20);
+        assert_eq!(
+            content["result"]["references"],
+            json!(["references/guide.md"])
+        );
+        assert_eq!(content["result"]["content"], "---\nname: demo-skill");
+
+        let traversal = error_from(&call_tool_args(
+            &mut state,
+            "organon_get_skill",
+            json!({"name": "../escape"}),
+        ));
+        assert_eq!(traversal["error"]["code"], "sandbox_violation");
+        let missing = error_from(&call_tool_args(
+            &mut state,
+            "organon_get_skill",
+            json!({"name": "does-not-exist"}),
+        ));
+        assert_eq!(missing["error"]["code"], "not_found");
+        let bad_limit = error_from(&call_tool_args(
+            &mut state,
+            "organon_search_skills",
+            json!({"query": "demo", "limit": 51}),
+        ));
+        assert_eq!(bad_limit["error"]["code"], "invalid_input");
+        let extra_argument = error_from(&call_tool_args(
+            &mut state,
+            "organon_get_skill",
+            json!({"name": "demo-skill", "extra": 1}),
+        ));
+        assert_eq!(extra_argument["error"]["code"], "invalid_input");
+        let matrix_extra = error_from(&call_tool_args(
+            &mut state,
+            "organon_hub_matrix",
+            json!({"bogus": true}),
+        ));
+        assert_eq!(matrix_extra["error"]["code"], "invalid_input");
+    }
+
+    #[test]
+    fn with_library_overrides_the_skill_library_root() {
+        let outer = tempfile::tempdir().unwrap();
+        let workspace = outer.path().join("workspace");
+        let library = outer.path().join("skills-lib");
+        fs::create_dir_all(workspace.join("nested-skill")).unwrap();
+        fs::write(
+            workspace.join("nested-skill/SKILL.md"),
+            "---\nname: nested-skill\ndescription: In workspace\n---\n\nBody.\n",
+        )
+        .unwrap();
+        fs::create_dir_all(library.join("outside-skill")).unwrap();
+        fs::write(
+            library.join("outside-skill/SKILL.md"),
+            "---\nname: outside-skill\ndescription: In library\n---\n\nBody.\n",
+        )
+        .unwrap();
+        let mut state = McpState::new(&workspace, DEFAULT_MAX_BYTES)
+            .unwrap()
+            .with_library(&library)
+            .unwrap();
+        let listed = envelope_from(&call_tool_args(
+            &mut state,
+            "organon_search_skills",
+            json!({}),
+        ));
+        assert_eq!(listed["result"]["count"], 1);
+        assert_eq!(listed["result"]["results"][0]["name"], "outside-skill");
+        assert_eq!(state.library, library.canonicalize().unwrap());
+        assert!(McpState::new(&workspace, DEFAULT_MAX_BYTES)
+            .unwrap()
+            .with_library(&outer.path().join("missing"))
+            .is_err());
     }
 }

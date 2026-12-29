@@ -42,7 +42,12 @@ EXPECTED_TOOLS = {
     "organon_context_pack",
     "organon_handoff_create",
     "organon_resume",
+    "organon_search_skills",
+    "organon_get_skill",
+    "organon_hub_matrix",
 }
+# Read-only hub/skill-library tools whose schemas allow empty objects or optional-only arguments.
+HUB_LIBRARY_TOOLS = {"organon_search_skills", "organon_get_skill", "organon_hub_matrix"}
 CHECK_NAMES = {
     "skill_md_present",
     "frontmatter_present",
@@ -173,7 +178,7 @@ def assert_value_close(actual, expected, path="result"):
 def assert_receipt(envelope, tool):
     assert envelope["tool"] == tool
     assert envelope["engine"] == "organon-rust"
-    assert envelope["version"] == "0.1.0"
+    assert envelope["version"] == "0.2.0"
     for key in ("input_sha256", "result_sha256"):
         digest = envelope["receipt"][key]
         assert isinstance(digest, str) and len(digest) == 64
@@ -219,7 +224,7 @@ def test_initialize_list_tools_and_ping():
         async def body(session, init):
             assert init.protocol_version in {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"}
             assert init.server_info.name == "organon-mcp"
-            assert init.server_info.version == "0.1.0"
+            assert init.server_info.version == "0.2.0"
             assert init.capabilities.tools is not None
             assert init.capabilities.tools.list_changed is False
 
@@ -230,12 +235,17 @@ def test_initialize_list_tools_and_ping():
                 schema = tool.input_schema
                 assert schema["type"] == "object", name
                 assert schema["additionalProperties"] is False, name
-                assert isinstance(schema["properties"], dict) and schema["properties"], name
-                assert isinstance(schema["required"], list) and schema["required"], name
+                assert isinstance(schema["properties"], dict), name
+                assert isinstance(schema["required"], list), name
+                if name in HUB_LIBRARY_TOOLS:
+                    assert name in EXPECTED_TOOLS, name
+                else:
+                    assert schema["properties"], name
+                    assert schema["required"], name
                 for required in schema["required"]:
                     assert required in schema["properties"], (name, required)
                 assert tool.description and len(tool.description) > 30, name
-            assert len(tools) == 7
+            assert len(tools) == 10
             assert "mode" in tools["organon_eval_stats"].input_schema["properties"]
             assert "mode" in tools["organon_two_by_two"].input_schema["properties"]
             assert tools["organon_table_probe"].input_schema["required"] == ["left"]
@@ -251,6 +261,16 @@ def test_initialize_list_tools_and_ping():
             assert findings_schema["items"]["additionalProperties"] is False
             assert tools["organon_resume"].input_schema["required"] == ["handoff_json"]
             assert set(tools["organon_resume"].input_schema["properties"]) == {"handoff_json"}
+            assert tools["organon_search_skills"].input_schema["required"] == []
+            assert set(tools["organon_search_skills"].input_schema["properties"]) == {"query", "limit"}
+            limit_schema = tools["organon_search_skills"].input_schema["properties"]["limit"]
+            assert limit_schema["minimum"] == 1 and limit_schema["maximum"] == 50
+            assert tools["organon_get_skill"].input_schema["required"] == ["name"]
+            assert set(tools["organon_get_skill"].input_schema["properties"]) == {"name", "max_bytes"}
+            assert tools["organon_hub_matrix"].input_schema["required"] == []
+            assert tools["organon_hub_matrix"].input_schema["properties"] == {}
+            for name in HUB_LIBRARY_TOOLS:
+                assert "Read-only" in tools[name].description, name
 
             pong = await session.send_ping()
             assert pong is not None
@@ -1276,6 +1296,142 @@ def test_handoff_create_resume_lifecycle_over_mcp():
             assert "sandbox_violation" in outside_handoff.stderr
 
         run_session(root, body)
+
+
+def test_search_skills_and_get_skill_are_read_only_and_sandboxed():
+    with tempfile.TemporaryDirectory(prefix="organon-mcp-library-") as directory:
+        root = Path(directory)
+        alpha_md = (
+            "---\nname: alpha-skill\ndescription: Alpha helper for tests\n---\n\n"
+            "# alpha-skill\n\nUse alpha steps carefully.\n"
+        )
+        beta_md = "---\nname: beta-skill\ndescription: Beta notes\n---\n\n# beta-skill\n\nBody.\n"
+        (root / "alpha-skill" / "references").mkdir(parents=True)
+        (root / "alpha-skill" / "scripts").mkdir(parents=True)
+        (root / "alpha-skill" / "SKILL.md").write_text(alpha_md, encoding="utf-8")
+        (root / "alpha-skill" / "references" / "guide.md").write_text("# Guide\n", encoding="utf-8")
+        (root / "alpha-skill" / "scripts" / "run.py").write_text("print('ok')\n", encoding="utf-8")
+        (root / "beta-skill").mkdir(parents=True)
+        (root / "beta-skill" / "SKILL.md").write_text(beta_md, encoding="utf-8")
+        # Read back the on-disk bytes: Windows text mode writes CRLF newlines.
+        alpha_bytes = (root / "alpha-skill" / "SKILL.md").read_bytes()
+        alpha_text = alpha_bytes.decode("utf-8")
+        beta_text = (root / "beta-skill" / "SKILL.md").read_bytes().decode("utf-8")
+        before = sorted(
+            str(path.relative_to(root)).replace("\\", "/") for path in root.rglob("*") if path.is_file()
+        )
+
+        async def body(session, init):
+            found = await call_envelope(session, "organon_search_skills", {"query": "alpha"})
+            assert_receipt(found, "search-skills")
+            assert found["result"]["query"] == "alpha"
+            assert found["result"]["count"] == 1
+            hit = found["result"]["results"][0]
+            assert hit["name"] == "alpha-skill"
+            assert hit["score"] == 6
+            assert hit["description"] == "Alpha helper for tests"
+            assert hit["est_tokens"] == (len(alpha_bytes) + 3) // 4
+
+            repeated = await call_envelope(
+                session, "organon_search_skills", {"query": "alpha", "limit": 5}
+            )
+            assert repeated["receipt"]["result_sha256"] == found["receipt"]["result_sha256"]
+            assert repeated["receipt"]["input_sha256"] != found["receipt"]["input_sha256"]
+
+            listed = await call_envelope(session, "organon_search_skills", {})
+            assert_receipt(listed, "search-skills")
+            assert [entry["name"] for entry in listed["result"]["results"]] == ["alpha-skill", "beta-skill"]
+            assert all(entry["score"] == 0 for entry in listed["result"]["results"])
+            limited = await call_envelope(session, "organon_search_skills", {"query": "", "limit": 1})
+            assert limited["result"]["count"] == 1
+            assert limited["result"]["results"][0]["name"] == "alpha-skill"
+
+            for arguments in (
+                {"query": "a", "limit": 0},
+                {"query": "a", "limit": 51},
+                {"query": 5},
+                {"query": "a", "extra": True},
+            ):
+                error = await call_error(session, "organon_search_skills", arguments)
+                assert error["code"] == "invalid_input", arguments
+
+            truncated = await call_envelope(
+                session, "organon_get_skill", {"name": "alpha-skill", "max_bytes": 24}
+            )
+            assert_receipt(truncated, "get-skill")
+            result = truncated["result"]
+            assert result["name"] == "alpha-skill"
+            assert result["description"] == "Alpha helper for tests"
+            assert result["truncated"] is True
+            assert result["returned_bytes"] == 24
+            assert result["content"] == alpha_text[:24]
+            assert result["bytes"] == len(alpha_bytes)
+            assert result["references"] == ["references/guide.md"]
+
+            by_default = await call_envelope(session, "organon_get_skill", {"name": "beta-skill"})
+            explicit = await call_envelope(
+                session, "organon_get_skill", {"name": "beta-skill", "max_bytes": 65536}
+            )
+            assert by_default == explicit
+            assert by_default["result"]["truncated"] is False
+            assert by_default["result"]["content"] == beta_text
+            assert by_default["result"]["references"] == []
+
+            for hostile in ("../escape", "nested/name", "a\\b", "..", ".hidden"):
+                error = await call_error(session, "organon_get_skill", {"name": hostile})
+                assert error["code"] == "sandbox_violation", hostile
+            assert (await call_error(session, "organon_get_skill", {"name": "nope"}))["code"] == "not_found"
+            assert (await call_error(session, "organon_get_skill", {"name": ""}))["code"] == "invalid_input"
+            assert (await call_error(session, "organon_get_skill", {"name": "alpha-skill", "max_bytes": 0}))[
+                "code"
+            ] == "invalid_input"
+            assert (
+                await call_error(session, "organon_get_skill", {"name": "alpha-skill", "max_bytes": 262145})
+            )["code"] == "invalid_input"
+            assert (
+                await call_error(session, "organon_get_skill", {"name": "alpha-skill", "bogus": 1})
+            )["code"] == "invalid_input"
+
+        run_session(root, body)
+        after = sorted(
+            str(path.relative_to(root)).replace("\\", "/") for path in root.rglob("*") if path.is_file()
+        )
+        assert after == before
+
+
+def test_hub_matrix_over_mcp_is_read_only_and_receipted():
+    with tempfile.TemporaryDirectory(prefix="organon-mcp-hub-") as directory:
+        root = Path(directory)
+        (root / "demo-skill").mkdir(parents=True)
+        (root / "demo-skill" / "SKILL.md").write_text(
+            "---\nname: demo-skill\ndescription: Demo skill for the hub matrix\n---\n\n# Demo\n\nBody.\n",
+            encoding="utf-8",
+        )
+        (root / "demo-skill" / "LICENSE").write_text("MIT License\n", encoding="utf-8")
+        before = sorted(path.name for path in root.rglob("*"))
+
+        async def body(session, init):
+            matrix = await call_envelope(session, "organon_hub_matrix", {})
+            assert_receipt(matrix, "hub-matrix")
+            result = matrix["result"]
+            for key in ("library", "targets", "matrix_rows", "shared_directories", "conflicts", "summary"):
+                assert key in result, key
+            library = [entry for entry in result["library"] if entry["name"] == "demo-skill"]
+            assert len(library) == 1
+            assert len(library[0]["tree_sha256"]) == 64
+            assert library[0]["files_count"] >= 2
+            assert library[0]["est_tokens"] > 0
+            assert result["summary"]["library_count"] >= 1
+            extra = await call_error(session, "organon_hub_matrix", {"bogus": True})
+            assert extra["code"] == "invalid_input"
+
+            repeated = await call_envelope(session, "organon_hub_matrix", {})
+            assert repeated["receipt"] == matrix["receipt"]
+
+        run_session(root, body)
+        after = sorted(path.name for path in root.rglob("*"))
+        assert after == before
+        assert not (root / ".organon" / "targets.json").exists()
 
 
 if __name__ == "__main__":

@@ -1,0 +1,4 @@
+"""Sample check script."""
+import json
+
+print(json.dumps({"ok": True}))
