@@ -178,7 +178,7 @@ def assert_value_close(actual, expected, path="result"):
 def assert_receipt(envelope, tool):
     assert envelope["tool"] == tool
     assert envelope["engine"] == "organon-rust"
-    assert envelope["version"] == "0.2.0"
+    assert envelope["version"] == "0.3.0"
     for key in ("input_sha256", "result_sha256"):
         digest = envelope["receipt"][key]
         assert isinstance(digest, str) and len(digest) == 64
@@ -224,7 +224,7 @@ def test_initialize_list_tools_and_ping():
         async def body(session, init):
             assert init.protocol_version in {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"}
             assert init.server_info.name == "organon-mcp"
-            assert init.server_info.version == "0.2.0"
+            assert init.server_info.version == "0.3.0"
             assert init.capabilities.tools is not None
             assert init.capabilities.tools.list_changed is False
 

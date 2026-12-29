@@ -1353,7 +1353,7 @@ fn validate_collection_name(name: &str) -> Result<String, ToolError> {
     }
     let valid = trimmed
         .chars()
-        .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, ' ' | '-' | '_'));
+        .all(|ch| ch.is_alphanumeric() || matches!(ch, ' ' | '-' | '_'));
     if !valid {
         return Err(ToolError::invalid(
             "collection name may contain letters, digits, spaces, hyphens and underscores only",

@@ -1,288 +1,128 @@
-import type { ReactNode, SVGProps } from 'react';
+import type { SVGProps } from 'react';
 
-export interface IconProps extends Omit<SVGProps<SVGSVGElement>, 'children'> {
-  size?: number;
+const PATHS = {
+  side: 'M5 4H19Q21 4 21 6V18Q21 20 19 20H5Q3 20 3 18V6Q3 4 5 4M9 4V20',
+  plus: 'M4 12H20M12 4V20',
+  down: 'M6 9L12 15 18 9',
+  next: 'M9 6L15 12 9 18',
+  list: 'M8 5H21M8 12H21M8 19H21M3 5H4M3 12H4M3 19H4',
+  grid: 'M4 4H10V10H4ZM14 4H20V10H14ZM4 14H10V20H4ZM14 14H20V20H14Z',
+  moon: 'M20.5 14.5A9 9 0 0 1 9.5 3.5A9 9 0 1 0 20.5 14.5Z',
+  sun: 'M17 12A5 5 0 1 1 7 12A5 5 0 1 1 17 12ZM12 2V4M12 20V22M2 12H4M20 12H22M5 5L6 6M18 18L19 19M5 19L6 18M18 6L19 5',
+  search: 'M17 10A7 7 0 1 1 3 10A7 7 0 1 1 17 10ZM15 15L21 21',
+  lib: 'M4 4V20M9 4V20M14 5L20 19',
+  star: 'M12 2.7L15 8.8 21.6 9.7 16.8 14.4 18 21 12 17.8 6 21 7.2 14.4 2.4 9.7 9 8.8Z',
+  folder: 'M3 6Q3 4 5 4H10L12 7H19Q21 7 21 9V18Q21 20 19 20H5Q3 20 3 18Z',
+  x: 'M6 6L18 18M18 6L6 18',
+  yes: 'M5 12L10 17 19 7',
+  no: 'M9 12H15',
+  export: 'M12 15V3M7 8L12 3 17 8M4 15V19Q4 21 6 21H18Q20 21 20 19V15',
+  copy: 'M9 9H19Q20 9 20 10V20Q20 21 19 21H9Q8 21 8 20V10Q8 9 9 9ZM16 6V4Q16 3 15 3H5Q4 3 4 4V14Q4 15 5 15H7',
+  gear: 'M12 15.5A3.5 3.5 0 1 0 12 8.5A3.5 3.5 0 1 0 12 15.5ZM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z',
+  undo: 'M4 10h11a5 5 0 0 1 0 10h-4M4 10l5-5M4 10l5 5',
+  compass: 'M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12ZM16 8L13.5 13.5 8 16 10.5 10.5Z',
+  book: 'M12 6Q7 3 2 5V19Q7 17 12 20Q17 17 22 19V5Q17 3 12 6V20',
+  pen: 'M3 21L4 16 17 3Q18 2 19 3L21 5Q22 6 21 7L8 20ZM15 5L19 9M12 21H21',
+  flask: 'M9 3H15M10 3V10L4 19Q3 21 6 21H18Q21 21 20 19L14 10V3M7 15Q10 13 12 15T17 15',
+  audit: 'M16 20H6Q4 20 4 18V5Q4 3 6 3H16Q18 3 18 5V10M8 8H14M8 12H11M13 16L16 19 22 12',
+  plot: 'M3 3V21H21M7 16L11 10 15 13 21 5M17 5H21V9',
+  proof: 'M5 5H20L10 20ZM7 10H17M10 20L7 16',
+  data: 'M2 18H22M3 14L7 10 11 13 17 5 21 9M3 6H6',
+  chart: 'M4 20H20M6 16V9M12 16V4M18 16V11',
+  branch: 'M12 21V12M12 15Q12 10 5 8M5 8V3M2 6L5 3 8 6M12 12Q12 8 19 6V3M16 5L19 2 22 5',
+  filter: 'M3 4H21L14 13V19L10 21V13ZM7 8H17',
+  box: 'M12 2L22 7 12 12 2 7ZM2 12L12 17 22 12M2 17L12 22 22 17',
+  review: 'M14 21H5V3H15L19 7V11M14 3V8H19M8 10H12M8 14H10M19 16A3.5 3.5 0 1 1 12 16A3.5 3.5 0 1 1 19 16ZM18 19L21 22',
+  code: 'M8 6L2 12L8 18M16 6L22 12L16 18M14 4L10 20',
+  terminal: 'M4 17L10 11L4 5M12 19H20',
+} as const;
+
+export type IconName = keyof typeof PATHS;
+
+interface IconProps extends Omit<SVGProps<SVGSVGElement>, 'name'> {
+  name: IconName;
 }
 
-function Svg({ size = 16, children, ...rest }: IconProps & { children: ReactNode }) {
+export function Icon({ name, className = '', ...rest }: IconProps) {
   return (
     <svg
-      width={size}
-      height={size}
+      aria-hidden="true"
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth={1.8}
+      strokeWidth={1.65}
       strokeLinecap="round"
       strokeLinejoin="round"
-      aria-hidden="true"
-      focusable="false"
+      className={className}
       {...rest}
     >
-      {children}
+      <path d={PATHS[name]} />
     </svg>
   );
 }
 
-export function LogoMark({ size = 20, ...rest }: IconProps) {
+export function BrandMark() {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false" {...rest}>
-      <circle cx="12" cy="12" r="6.4" stroke="#ffffff" strokeWidth="3.4" />
-      <path d="M17.1 15.6 A6.4 6.4 0 0 0 18.4 12.4" stroke="#34b29c" strokeWidth="3.4" strokeLinecap="round" />
-      <circle cx="18.6" cy="5.6" r="2.1" fill="#34b29c" />
+    <svg viewBox="0 0 28 28" className="brand-mark" aria-hidden="true">
+      <circle cx="14" cy="14" r="12" fill="none" stroke="currentColor" strokeWidth="1.5" />
+      <ellipse
+        cx="14"
+        cy="14"
+        rx="6.8"
+        ry="12"
+        transform="rotate(36 14 14)"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+      />
+      <ellipse
+        cx="14"
+        cy="14"
+        rx="2.3"
+        ry="12"
+        transform="rotate(36 14 14)"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+      />
     </svg>
   );
 }
 
-export const SearchIcon = (p: IconProps) => (
-  <Svg {...p}>
-    <circle cx="11" cy="11" r="6.5" />
-    <path d="m20 20-4.2-4.2" />
-  </Svg>
-);
+const KEYWORD_ICONS: Array<[RegExp, IconName]> = [
+  [/shell|terminal|cli|bash/, 'terminal'],
+  [/code|api|refactor|dev/, 'code'],
+  [/review|audit|security/, 'review'],
+  [/literature|doc|read|paper|book|summar/, 'book'],
+  [/write|latex|draft|changelog/, 'pen'],
+  [/test|pytest|bench|experiment/, 'flask'],
+  [/chart|viz|plot|figure/, 'chart'],
+  [/sql|csv|data|table|clean/, 'data'],
+  [/git|branch|worktree|workflow/, 'branch'],
+  [/math|proof|stat|calc/, 'proof'],
+  [/query|filter|search/, 'filter'],
+];
 
-export const LayersIcon = (p: IconProps) => (
-  <Svg {...p}>
-    <path d="m12 3 8.5 4.5L12 12 3.5 7.5 12 3Z" />
-    <path d="m3.5 12 8.5 4.5 8.5-4.5" />
-    <path d="m3.5 16.5 8.5 4.5 8.5-4.5" />
-  </Svg>
-);
+const FALLBACK_ICONS: IconName[] = [
+  'compass',
+  'book',
+  'flask',
+  'pen',
+  'review',
+  'plot',
+  'branch',
+  'filter',
+  'box',
+  'data',
+  'chart',
+];
 
-export const ExportIcon = (p: IconProps) => (
-  <Svg {...p}>
-    <path d="M14 4h6v6" />
-    <path d="M20 4 11 13" />
-    <path d="M19 14v4.5A1.5 1.5 0 0 1 17.5 20h-11A1.5 1.5 0 0 1 5 18.5v-11A1.5 1.5 0 0 1 6.5 6H11" />
-  </Svg>
-);
-
-export const GridIcon = (p: IconProps) => (
-  <Svg {...p}>
-    <rect x="3.5" y="3.5" width="7" height="7" rx="1.6" />
-    <rect x="13.5" y="3.5" width="7" height="7" rx="1.6" />
-    <rect x="3.5" y="13.5" width="7" height="7" rx="1.6" />
-    <rect x="13.5" y="13.5" width="7" height="7" rx="1.6" />
-  </Svg>
-);
-
-export const PlusIcon = (p: IconProps) => (
-  <Svg {...p}>
-    <path d="M12 5v14M5 12h14" />
-  </Svg>
-);
-
-export const RefreshIcon = (p: IconProps) => (
-  <Svg {...p}>
-    <path d="M20 11a8 8 0 0 0-14.6-4.2L4 8.5" />
-    <path d="M4 4v4.5h4.5" />
-    <path d="M4 13a8 8 0 0 0 14.6 4.2L20 15.5" />
-    <path d="M20 20v-4.5h-4.5" />
-  </Svg>
-);
-
-export const SunIcon = (p: IconProps) => (
-  <Svg {...p}>
-    <circle cx="12" cy="12" r="4" />
-    <path d="M12 2.5v2M12 19.5v2M4.6 4.6 6 6M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4" />
-  </Svg>
-);
-
-export const MoonIcon = (p: IconProps) => (
-  <Svg {...p}>
-    <path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5Z" />
-  </Svg>
-);
-
-export const CloseIcon = (p: IconProps) => (
-  <Svg {...p}>
-    <path d="M6 6l12 12M18 6 6 18" />
-  </Svg>
-);
-
-export const CopyIcon = (p: IconProps) => (
-  <Svg {...p}>
-    <rect x="9" y="9" width="11" height="11" rx="2" />
-    <path d="M5 15H4.5A1.5 1.5 0 0 1 3 13.5v-9A1.5 1.5 0 0 1 4.5 3h9A1.5 1.5 0 0 1 15 4.5V5" />
-  </Svg>
-);
-
-export const CheckIcon = (p: IconProps) => (
-  <Svg {...p}>
-    <path d="m4.5 12.5 5 5 10-11" />
-  </Svg>
-);
-
-export const ChevronDownIcon = (p: IconProps) => (
-  <Svg {...p}>
-    <path d="m6 9 6 6 6-6" />
-  </Svg>
-);
-
-export const ChevronRightIcon = (p: IconProps) => (
-  <Svg {...p}>
-    <path d="m9 6 6 6-6 6" />
-  </Svg>
-);
-
-export const ShieldIcon = (p: IconProps) => (
-  <Svg {...p}>
-    <path d="M12 3 4.5 6v5.5c0 4.5 3.1 7.7 7.5 9.5 4.4-1.8 7.5-5 7.5-9.5V6L12 3Z" />
-    <path d="m9 12 2.2 2.2L15.2 10" />
-  </Svg>
-);
-
-export const CloudIcon = (p: IconProps) => (
-  <Svg {...p}>
-    <path d="M7 18.5h10.2a3.8 3.8 0 0 0 .7-7.5A5.6 5.6 0 0 0 7 9.6 4.5 4.5 0 0 0 7 18.5Z" />
-  </Svg>
-);
-
-export const WarningIcon = (p: IconProps) => (
-  <Svg {...p}>
-    <path d="M12 4 2.8 19.5h18.4L12 4Z" />
-    <path d="M12 10v4.2" />
-    <path d="M12 17.2h.01" />
-  </Svg>
-);
-
-export const InfoIcon = (p: IconProps) => (
-  <Svg {...p}>
-    <circle cx="12" cy="12" r="9" />
-    <path d="M12 11v5" />
-    <path d="M12 7.8h.01" />
-  </Svg>
-);
-
-export const ZapIcon = (p: IconProps) => (
-  <Svg {...p}>
-    <path d="M13 2.5 4.5 13.5H11l-1 8 8.5-11H12l1-8Z" />
-  </Svg>
-);
-
-export const TrashIcon = (p: IconProps) => (
-  <Svg {...p}>
-    <path d="M4 7h16" />
-    <path d="M9.5 7V4.5h5V7" />
-    <path d="m6 7 1 12.5A1.5 1.5 0 0 0 8.5 21h7a1.5 1.5 0 0 0 1.5-1.5L18 7" />
-    <path d="M10 11v6M14 11v6" />
-  </Svg>
-);
-
-export const UndoIcon = (p: IconProps) => (
-  <Svg {...p}>
-    <path d="M4 9h10.5a5 5 0 0 1 0 10H8" />
-    <path d="M8 4.5 3.5 9 8 13.5" />
-  </Svg>
-);
-
-export const ArrowRightIcon = (p: IconProps) => (
-  <Svg {...p}>
-    <path d="M4.5 12h15" />
-    <path d="m13.5 6 6 6-6 6" />
-  </Svg>
-);
-
-export const FileArchiveIcon = (p: IconProps) => (
-  <Svg {...p}>
-    <path d="M6 3.5h8l4 4V19a1.5 1.5 0 0 1-1.5 1.5h-10A1.5 1.5 0 0 1 5 19V5A1.5 1.5 0 0 1 6.5 3.5Z" />
-    <path d="M14 3.5V8h4" />
-    <path d="M10 8.5v1.2M10 11.7V13M10 15v1.4" />
-  </Svg>
-);
-
-export const PackageIcon = (p: IconProps) => (
-  <Svg {...p}>
-    <path d="M12 2.8 20.5 7.5v9L12 21.2 3.5 16.5v-9L12 2.8Z" />
-    <path d="M3.5 7.5 12 12l8.5-4.5" />
-    <path d="M12 12v9.2" />
-  </Svg>
-);
-
-export const GitBranchIcon = (p: IconProps) => (
-  <Svg {...p}>
-    <circle cx="6.5" cy="5.5" r="2.2" />
-    <circle cx="6.5" cy="18.5" r="2.2" />
-    <circle cx="17.5" cy="8" r="2.2" />
-    <path d="M6.5 7.7v8.6" />
-    <path d="M17.5 10.2c0 3.3-3.4 4.3-7.2 4.8" />
-  </Svg>
-);
-
-export const FileTextIcon = (p: IconProps) => (
-  <Svg {...p}>
-    <path d="M6.5 3.5h7l4 4V19a1.5 1.5 0 0 1-1.5 1.5H6.5A1.5 1.5 0 0 1 5 19V5a1.5 1.5 0 0 1 1.5-1.5Z" />
-    <path d="M13.5 3.5V8h4" />
-    <path d="M8.5 12.5h7M8.5 16h5" />
-  </Svg>
-);
-
-export const FolderIcon = (p: IconProps) => (
-  <Svg {...p}>
-    <path d="M3.5 6.5A1.5 1.5 0 0 1 5 5h4l2 2.2h8a1.5 1.5 0 0 1 1.5 1.5v8.8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5v-11Z" />
-  </Svg>
-);
-
-export const MonitorIcon = (p: IconProps) => (
-  <Svg {...p}>
-    <rect x="3" y="4.5" width="18" height="12" rx="2" />
-    <path d="M8.5 20.5h7M12 16.5v4" />
-  </Svg>
-);
-
-export const OfflineIcon = (p: IconProps) => (
-  <Svg {...p}>
-    <circle cx="12" cy="12" r="8.5" />
-    <path d="m6 6 12 12" />
-  </Svg>
-);
-
-export const CollectionIcon = (p: IconProps) => (
-  <Svg {...p}>
-    <rect x="4" y="4" width="16" height="4.2" rx="1.3" />
-    <rect x="4" y="10" width="16" height="4.2" rx="1.3" />
-    <rect x="4" y="16" width="16" height="4.2" rx="1.3" />
-  </Svg>
-);
-
-export const PlayIcon = (p: IconProps) => (
-  <Svg {...p}>
-    <path d="M7 4.8v14.4L19.5 12 7 4.8Z" />
-  </Svg>
-);
-
-export const SparkIcon = (p: IconProps) => (
-  <Svg {...p}>
-    <path d="M12 3.5 13.8 9l5.7 1.8-5.7 1.8L12 18.5l-1.8-5.9L4.5 10.8 10.2 9 12 3.5Z" />
-    <path d="M18.5 16.5v3M17 18h3" />
-  </Svg>
-);
-
-export const LinkIcon = (p: IconProps) => (
-  <Svg {...p}>
-    <path d="M10 14a4.2 4.2 0 0 0 5.9 0l3-3a4.2 4.2 0 0 0-5.9-5.9l-1.3 1.3" />
-    <path d="M14 10a4.2 4.2 0 0 0-5.9 0l-3 3a4.2 4.2 0 0 0 5.9 5.9l1.3-1.3" />
-  </Svg>
-);
-
-export const CommandIcon = (p: IconProps) => (
-  <Svg {...p}>
-    <path d="M9 8V6a2.5 2.5 0 1 0-2.5 2.5H17A2.5 2.5 0 1 0 14.5 6v12a2.5 2.5 0 1 0 2.5-2.5H6.5A2.5 2.5 0 1 0 9 18V6Z" />
-  </Svg>
-);
-
-export const SlidersIcon = (p: IconProps) => (
-  <Svg {...p}>
-    <path d="M4 7h9M17 7h3M4 17h3M11 17h9" />
-    <circle cx="15" cy="7" r="2" />
-    <circle cx="9" cy="17" r="2" />
-  </Svg>
-);
-
-export const HistoryIcon = (p: IconProps) => (
-  <Svg {...p}>
-    <path d="M4 12a8 8 0 1 0 2.6-5.9L4 8.5" />
-    <path d="M4 4v4.5h4.5" />
-    <path d="M12 8v4.5l3 1.8" />
-  </Svg>
-);
+export function skillIcon(name: string): IconName {
+  const lower = name.toLowerCase();
+  for (const [re, icon] of KEYWORD_ICONS) {
+    if (re.test(lower)) return icon;
+  }
+  let hash = 0;
+  for (let i = 0; i < name.length; i += 1) hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
+  return FALLBACK_ICONS[hash % FALLBACK_ICONS.length];
+}

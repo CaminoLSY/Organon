@@ -238,7 +238,7 @@ def test_batch_runtime_run_and_verify_roundtrip():
         envelope = json.loads(raw_run)
         assert envelope["tool"] == "runtime"
         assert envelope["engine"] == "organon-rust"
-        assert envelope["version"] == "0.2.0"
+        assert envelope["version"] == "0.3.0"
         result = envelope["result"]
         assert result["schema"] == RUN_SCHEMA
         assert result["stop_reason"] == "plan_completed"
@@ -275,7 +275,7 @@ def test_batch_runtime_run_and_verify_roundtrip():
             {
                 "tool": "runtime",
                 "engine": "organon-rust",
-                "version": "0.2.0",
+                "version": "0.3.0",
                 "result": result,
             }
         )
@@ -304,7 +304,7 @@ def test_batch_runtime_run_and_verify_roundtrip():
             {
                 "tool": "runtime-verify",
                 "engine": "organon-rust",
-                "version": "0.2.0",
+                "version": "0.3.0",
                 "result": verify_envelope["result"],
             }
         )

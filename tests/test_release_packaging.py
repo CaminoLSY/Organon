@@ -295,7 +295,7 @@ class PackagingTests(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertEqual(stdout.getvalue(), "")
             self.assertIn("binary not found", stderr.getvalue())
-            self.assertEqual(PACKAGER.default_version(), "0.2.0")
+            self.assertEqual(PACKAGER.default_version(), "0.3.0")
 
 
 if __name__ == "__main__":

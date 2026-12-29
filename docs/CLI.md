@@ -164,7 +164,7 @@ organon publish-github --repo-dir ./my-marketplace-repo --plugin-name research-b
 
 ## ui
 
-Run the local web console (same React UI and `api::dispatch` routes as the desktop app):
+Run the local web console (same React UI and `api::dispatch` routes as the desktop app). It opens on the calm `技能库` list view by default with `⊞` switching to the professional matrix; visual tokens and design principles are documented in [DESIGN.md](DESIGN.md):
 
 ```bash
 organon ui --library ./examples --workspace . --port 0
@@ -667,7 +667,7 @@ Every envelope has the same shape:
   },
   "result": {},
   "tool": "eval-stats.reliability",
-  "version": "0.2.0"
+  "version": "0.3.0"
 }
 ```
 
@@ -676,7 +676,7 @@ Formula:
 ```text
 canonical(x)  = compact JSON with object keys sorted recursively (byte order); array order preserved
 input_sha256  = SHA-256(canonical({"tool": tool, "input": input}))
-result_sha256 = SHA-256(canonical({"tool": tool, "engine": "organon-rust", "version": "0.2.0", "result": result}))
+result_sha256 = SHA-256(canonical({"tool": tool, "engine": "organon-rust", "version": "0.3.0", "result": result}))
 ```
 
 Canonical `input` per tool:
@@ -731,7 +731,7 @@ Protocol behaviour:
 
 | Message | Behaviour |
 |---|---|
-| `initialize` | Echoes the requested `protocolVersion` when it is one of `2024-11-05`, `2025-03-26`, `2025-06-18`, `2025-11-25`; otherwise answers `2025-06-18`. Reports `capabilities.tools.listChanged = false` and `serverInfo = {name: "organon-mcp", version: "0.2.0"}`. |
+| `initialize` | Echoes the requested `protocolVersion` when it is one of `2024-11-05`, `2025-03-26`, `2025-06-18`, `2025-11-25`; otherwise answers `2025-06-18`. Reports `capabilities.tools.listChanged = false` and `serverInfo = {name: "organon-mcp", version: "0.3.0"}`. |
 | Any message without `id` (e.g. `notifications/initialized`) | No response is written. |
 | `ping` | `result: {}`. |
 | `tools/list` | Returns the ten tool definitions with `inputSchema` objects (`additionalProperties: false`). |

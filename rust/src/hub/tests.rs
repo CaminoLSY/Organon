@@ -1588,3 +1588,27 @@ fn home_shortened_label_shortens_user_home_prefix() {
     let other = "relative/only/path";
     assert_eq!(super::home_shortened_label(other), other);
 }
+
+#[test]
+fn collections_accept_unicode_names_and_reject_traversal() {
+    let fx = fixture();
+    write_skill(
+        &fx.library,
+        "alpha",
+        "Alpha fixture skill for unicode collections.",
+    );
+    let ctx = ctx_for(&fx, vec![]);
+    let saved = save_collection(
+        &ctx,
+        &json!({"name": "科研 与 日常-分组", "description": "Unicode 分组名", "skills": ["alpha"]}),
+    )
+    .unwrap();
+    let list = saved["collections"].as_array().unwrap();
+    assert!(list
+        .iter()
+        .any(|c| c["name"] == "科研 与 日常-分组" && c["skills"] == json!(["alpha"])));
+    let bad = save_collection(&ctx, &json!({"name": "../escape", "skills": []}));
+    assert!(bad.is_err());
+    let bad2 = save_collection(&ctx, &json!({"name": "bad\nname", "skills": []}));
+    assert!(bad2.is_err());
+}

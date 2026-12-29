@@ -1,61 +1,55 @@
-/** Shared JSON shapes mirroring `docs/API_CONTRACT.md`. */
-
-export type LinkMode = 'copy' | 'link' | 'auto';
-
-export interface TargetSpec {
-  id: string;
-  label: string;
-  kind: string;
-  cloud: boolean;
-  skills_dir?: string;
-}
-
 export interface Collection {
   name: string;
   description?: string;
   skills: string[];
 }
 
-export interface AppState {
+export interface StateTarget {
+  id: string;
+  label: string;
+  kind: string;
+  skills_dir?: string;
+  cloud: boolean;
+}
+
+export interface StateResponse {
   workspace_label: string;
   library_label: string;
-  targets: TargetSpec[];
+  targets: StateTarget[];
   collections: Collection[];
 }
 
 export interface AuditFinding {
   code: string;
-  level: string;
+  level?: string;
   message: string;
+  line?: number;
 }
 
 export interface AuditInfo {
-  status: 'ok' | 'warn' | 'error' | string;
+  status: string;
   errors: number;
   warnings: number;
-  findings: AuditFinding[];
+  findings?: AuditFinding[];
 }
 
 export interface LibrarySkill {
   name: string;
-  dir_name: string;
+  dir_name?: string;
   description: string;
   tree_sha256: string;
   files_count: number;
-  size_bytes: number;
+  size_bytes?: number;
   est_tokens: number;
   audit: AuditInfo;
-  est_tokens_basis?: string;
 }
 
-export interface TargetSkillEntry {
-  name: string;
-  tree_sha256?: string;
+export interface MatrixCell {
+  status: string;
+  glyph?: string;
   entry_kind?: string;
-  is_link?: boolean;
-  source_path?: string;
-  broken_link?: boolean;
-  managed_by_organon?: boolean;
+  detail?: string;
+  in_selection?: boolean;
 }
 
 export interface MatrixTarget {
@@ -65,28 +59,8 @@ export interface MatrixTarget {
   cloud: boolean;
   mounted_count: number;
   est_tokens_total: number;
-  token_budget_est: number;
-  install_dir_label?: string;
-  skills_dir?: string;
-  skills: TargetSkillEntry[];
+  token_budget_est?: number;
   shared_directories_with?: string[];
-}
-
-export type CellStatus =
-  | 'synced'
-  | 'drifted'
-  | 'missing'
-  | 'linked_shared'
-  | 'not_in_library'
-  | 'broken_link'
-  | 'exported_unverified';
-
-export interface MatrixCell {
-  status: CellStatus | string;
-  glyph: string;
-  entry_kind?: string;
-  detail?: string;
-  in_selection?: boolean;
 }
 
 export interface MatrixRow {
@@ -95,57 +69,49 @@ export interface MatrixRow {
   per_target: Record<string, MatrixCell>;
 }
 
-export interface SharedDirectory {
+export interface SharedDirectoryGroup {
   canonical: string;
   targets: string[];
   note?: string;
 }
 
-export interface Conflict {
+export interface ConflictItem {
   type: string;
   skills: string[];
-  detail: string;
+  detail?: string;
 }
 
-export interface MatrixSummary {
-  library_count: number;
-  target_count: number;
-  updates_pending: number;
-  drifted: number;
-  broken_links: number;
-  static_audit_warnings: number;
-  est_tokens_note: string;
-}
-
-export interface MatrixData {
+export interface MatrixResponse {
   library: LibrarySkill[];
   targets: MatrixTarget[];
   matrix_rows: MatrixRow[];
-  shared_directories: SharedDirectory[];
-  conflicts: Conflict[];
-  summary: MatrixSummary;
+  shared_directories: SharedDirectoryGroup[];
+  conflicts: ConflictItem[];
+  summary: {
+    library_count: number;
+    target_count: number;
+    updates_pending: number;
+    drifted: number;
+    broken_links: number;
+    conflicts_count?: number;
+    static_audit_warnings?: number;
+  };
 }
 
-export interface Capabilities {
-  has_scripts: boolean;
-  scripts: string[];
-  has_references: boolean;
-  reference_files: string[];
-  has_local_paths: boolean;
-}
-
-export interface Degradation {
-  target_class: string;
+export interface CompatibilityItem {
+  skill?: string;
+  target_class?: string;
   item: string;
   reason_code: string;
   detail: string;
 }
 
-export interface Compatibility {
-  local_harness: string;
-  cloud_code_execution: string;
-  chat_only: string;
-  degradations: Degradation[];
+export interface CompatibilityInfo {
+  local_harness?: string;
+  cloud_code_execution?: string;
+  chat_only?: string;
+  degradations?: CompatibilityItem[];
+  note?: string;
 }
 
 export interface SkillDetailTarget {
@@ -162,26 +128,29 @@ export interface SkillDetail {
   name: string;
   description: string;
   tree_sha256: string;
-  params_tokens?: number;
   est_tokens: number;
   files_count: number;
-  capabilities?: Capabilities;
-  compatibility: Compatibility;
+  capabilities?: {
+    has_scripts: boolean;
+    scripts?: string[];
+    has_references?: boolean;
+    reference_files?: string[];
+    has_local_paths?: boolean;
+  };
+  compatibility?: CompatibilityInfo;
   targets: SkillDetailTarget[];
   audit: AuditInfo;
   compatibility_note?: string;
 }
 
 export interface DiffLine {
-  kind: '+' | '-' | ' ' | string;
+  kind: string;
   text: string;
 }
 
-export type PlanOp = 'add' | 'update' | 'unchanged' | 'remove';
-
 export interface PlanAction {
-  target_id?: string;
-  op: PlanOp | string;
+  target_id: string;
+  op: 'add' | 'update' | 'unchanged' | 'remove' | string;
   skill: string;
   path?: string;
   entry_kind_before?: string;
@@ -197,138 +166,48 @@ export interface PlanSummary {
   remove: number;
 }
 
-export interface PlanResult {
+export interface PlanResponse {
   plan_id: string;
-  target_id?: string;
+  target_id: string;
   summary: PlanSummary;
-  changes_summary?: { target_id: string; summary: PlanSummary }[];
   actions: PlanAction[];
   warnings?: string[];
-  safety?: Record<string, boolean>;
   selection?: unknown;
 }
 
-export interface TargetChange {
-  target_id: string;
-  skills: string[];
-  remove_skills: string[];
-  prune_managed: boolean;
-  link_mode: LinkMode;
-}
-
-export interface PlanPayload {
-  changes: TargetChange[];
-  link_mode: LinkMode;
-}
-
-export interface ApplyResult {
+export interface ApplyResponse {
   txn_id: string;
-  applied: Partial<PlanSummary> & Record<string, number>;
+  applied: PlanSummary & { warnings?: string[] };
   receipt_sha256?: string;
-  matrix?: MatrixData;
+  matrix?: MatrixResponse;
 }
 
-export interface UndoResult {
+export interface UndoResponse {
   undone: boolean;
   txn_id: string;
-  restored?: number;
+  restored: number;
   skipped_external_changes?: string[];
-  partial?: boolean;
-  matrix?: MatrixData;
-}
-
-export interface HistoryTxn {
-  txn_id: string;
-  time_utc: string;
-  target_id?: string;
-  add: number;
-  update: number;
-  remove: number;
-  status: string;
-  can_undo: boolean;
-}
-
-export interface ExportFile {
-  name: string;
-  path?: string;
-  sha256?: string;
-  size_bytes?: number;
-}
-
-export interface ExportDegradation {
-  skill?: string;
-  target_class?: string;
-  item: string;
-  reason_code: string;
-  detail: string;
-}
-
-export type ExportFormat = 'skill_zip' | 'plugin_zip' | 'marketplace' | 'markdown';
-
-export interface ExportRequest {
-  format: ExportFormat;
-  skills: string[];
-  allow_partial?: boolean;
-  out_dir?: string;
-  plugin_name?: string;
-  display_name?: string;
-  version?: string;
-  marketplace_format?: 'claude' | 'codex';
-  budget_bytes?: number;
+  matrix?: MatrixResponse;
 }
 
 export interface ExportResult {
-  needs_confirmation?: boolean;
+  needs_confirmation: boolean;
   format?: string;
-  files?: ExportFile[];
+  files?: { name: string; path: string; sha256: string; size_bytes: number }[];
   directory?: string | null;
-  degradations?: ExportDegradation[];
+  degradations?: CompatibilityItem[];
   import_instructions?: string;
-  preview?: unknown;
-}
-
-export interface GitPublishRequest {
-  repo_dir: string;
-  format: 'claude' | 'codex';
-  plugin_name: string;
-  display_name?: string;
-  version?: string;
-  skills: string[];
-  commit: boolean;
-  push: boolean;
-  commit_message?: string;
-  subdir?: string;
-  allow_dirty?: boolean;
+  import_url?: string;
+  warnings?: string[];
+  summary?: { skill_count?: number; degradation_count?: number };
 }
 
 export interface GitPublishResult {
-  repo_dir_label?: string;
-  written?: string[];
-  committed?: boolean;
-  commit_sha?: string;
-  pushed?: boolean;
-  import_instructions?: string;
+  repo_dir_label: string;
+  written: string[];
+  committed: boolean;
+  commit_sha: string;
+  pushed: boolean;
   status?: string;
-  message?: string;
+  import_instructions?: string;
 }
-
-export type ToastKind = 'success' | 'error' | 'warning' | 'info';
-
-export interface ToastAction {
-  label: string;
-  onClick: () => void;
-}
-
-export interface ToastItem {
-  id: string;
-  kind: ToastKind;
-  title: string;
-  message?: string;
-  action?: ToastAction;
-}
-
-export type PushToast = (toast: Omit<ToastItem, 'id'>) => void;
-
-export type PageKey = 'skills' | 'export' | 'targets';
-
-export type Page = PageKey;

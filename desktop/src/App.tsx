@@ -1,1086 +1,918 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { apiCall, errorCode, errorMessage, errorStatus } from './api';
+import { DetailDialog } from './DetailDialog';
 import {
-  apiCall,
-  errorCode,
-  errorMessage,
-  errorStatus,
-  hasSessionToken,
-  isApiError,
-  isTauriRuntime,
-} from './api';
+  ExportDialog,
+  NewCollectionDialog,
+  NewSkillDialog,
+  SearchDialog,
+  TargetsDialog,
+} from './Dialogs';
+import { PreviewDialog } from './PreviewDialog';
+import { BrandMark, Icon, skillIcon } from './icons';
 import type {
-  AppState,
-  ApplyResult,
-  Collection,
-  HistoryTxn,
-  LinkMode,
-  MatrixData,
-  PlanPayload,
-  PlanResult,
-  SkillDetail,
-  ToastItem,
-  UndoResult,
+  ApplyResponse,
+  MatrixResponse,
+  PlanResponse,
+  StateResponse,
+  UndoResponse,
 } from './types';
-import {
-  buildPlanPayload,
-  cellKey,
-  effectiveOverrides,
-  formatTokens,
-  isMountedCell,
-  summarizeStaged,
-} from './format';
-import { copyText, nextFrameId } from './hooks';
-import { Sidebar } from './components/Sidebar';
-import { TopBar } from './components/TopBar';
-import { ToastHost } from './components/ToastHost';
-import { ConfirmModal } from './components/Modal';
-import { PlanDrawer } from './components/PlanDrawer';
-import { CommandPalette, type PaletteItem } from './components/CommandPalette';
-import { NewSkillModal } from './components/NewSkillModal';
-import { NewCollectionModal } from './components/NewCollectionModal';
-import { SkillsPage, type MatrixFilter } from './pages/SkillsPage';
-import { ExportPage } from './pages/ExportPage';
-import { TargetsPage } from './pages/TargetsPage';
-import {
-  ExportIcon,
-  FileTextIcon,
-  GridIcon,
-  LayersIcon,
-  LinkIcon,
-  MoonIcon,
-  RefreshIcon,
-  SunIcon,
-  UndoIcon,
-  WarningIcon,
-} from './icons';
 
-type Theme = 'light' | 'dark';
-type PageKey = 'skills' | 'export' | 'targets';
+type ModalState =
+  | { type: 'detail'; name: string }
+  | { type: 'preview' }
+  | { type: 'new-skill' }
+  | { type: 'collection' }
+  | { type: 'export'; initialSkill?: string }
+  | { type: 'targets' }
+  | { type: 'search' };
 
-function initialTheme(): Theme {
-  try {
-    return window.localStorage.getItem('organon_theme') === 'dark' ? 'dark' : 'light';
-  } catch {
-    return 'light';
-  }
+interface ToastState {
+  id: number;
+  text: string;
+  txnId?: string;
 }
 
-const PAGE_META: Record<PageKey, { title: string; subtitle: string }> = {
-  skills: { title: 'Skills', subtitle: 'Manage one library across every agent harness' },
-  export: { title: 'Export & Cloud', subtitle: 'Compile skills for cloud apps, plugins, marketplaces and chat instructions' },
-  targets: { title: 'Targets', subtitle: 'Harness targets, discovery and shared-directory topology' },
-};
+const FAV_KEY = 'organon_favorites_v1';
+const THEME_KEY = 'organon_theme_v1';
+const VIEW_KEY = 'organon_view_v1';
 
-function LoadingView() {
-  return (
-    <div className="page-body loading-view" aria-busy="true" aria-label="Loading workspace">
-      <div className="toolbar">
-        <div className="skeleton skeleton-pill" style={{ width: 64, height: 30 }} />
-        <div className="skeleton skeleton-pill" style={{ width: 92, height: 30 }} />
-        <div className="skeleton skeleton-pill" style={{ width: 104, height: 30 }} />
-        <div className="toolbar-spacer" />
-        <div className="skeleton skeleton-pill" style={{ width: 200, height: 34 }} />
-        <div className="skeleton skeleton-pill" style={{ width: 110, height: 34 }} />
-      </div>
-      <div className="skills-layout">
-        <div className="matrix-pane">
-          <div className="matrix-card">
-            <div className="skeleton-table">
-              <div className="skeleton-table-head">
-                <div className="skeleton skeleton-line" style={{ width: 140, height: 14 }} />
-                <div className="skeleton skeleton-line" style={{ width: 70, height: 34 }} />
-                <div className="skeleton skeleton-line" style={{ width: 70, height: 34 }} />
-                <div className="skeleton skeleton-line" style={{ width: 70, height: 34 }} />
-              </div>
-              {[0, 1, 2, 3].map((row) => (
-                <div key={row} className="skeleton-table-row">
-                  <div className="skeleton-row-skill">
-                    <div className="skeleton skeleton-line" style={{ width: 130, height: 14 }} />
-                    <div className="skeleton skeleton-line" style={{ width: 210, height: 10 }} />
-                  </div>
-                  <div className="skeleton skeleton-cell" />
-                  <div className="skeleton skeleton-cell" />
-                  <div className="skeleton skeleton-cell" />
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-        <div className="inspector inspector-skeleton">
-          <div className="skeleton skeleton-line" style={{ width: 64, height: 10 }} />
-          <div className="skeleton skeleton-line" style={{ width: 170, height: 22, marginTop: 14 }} />
-          <div className="skeleton skeleton-line" style={{ width: '100%', height: 12, marginTop: 12 }} />
-          <div className="skeleton skeleton-line" style={{ width: '80%', height: 12, marginTop: 8 }} />
-          <div className="skeleton skeleton-block" style={{ height: 74, marginTop: 20 }} />
-          <div className="skeleton skeleton-line" style={{ width: 90, height: 12, marginTop: 24 }} />
-          <div className="skeleton skeleton-block" style={{ height: 112, marginTop: 12 }} />
-          <div className="skeleton skeleton-line" style={{ width: 110, height: 12, marginTop: 24 }} />
-          <div className="skeleton skeleton-block" style={{ height: 140, marginTop: 12 }} />
-        </div>
-      </div>
-      <div className="loading-caption">
-        <span className="spinner spinner-sm" aria-hidden="true" /> Reading library and target matrix…
-      </div>
-    </div>
-  );
-}
-
-function ErrorView({ error, onRetry }: { error: unknown; onRetry: () => void }) {
-  const status = errorStatus(error);
-  const code = errorCode(error);
-  const browserWithoutToken = !isTauriRuntime() && !hasSessionToken();
-  const showTokenHint = !isTauriRuntime() && (status === 401 || browserWithoutToken);
-  return (
-    <div className="page-body error-view-wrap">
-      <div className="card error-view" role="alert">
-        <div className="error-icon" aria-hidden="true">
-          <WarningIcon size={24} />
-        </div>
-        <h2 className="error-title">Couldn&apos;t reach the Organon core</h2>
-        <p className="error-message">{errorMessage(error)}</p>
-        {showTokenHint ? (
-          <div className="error-hint">
-            <strong>Session token missing or expired</strong> — reopen the URL printed by <code className="mono">organon ui</code>.
-          </div>
-        ) : null}
-        <div className="error-meta mono">
-          {code}
-          {status ? ` · status ${status}` : ''}
-        </div>
-        <button type="button" className="btn btn-primary" onClick={onRetry}>
-          <RefreshIcon size={14} /> Retry
-        </button>
-      </div>
-    </div>
-  );
+function cellMounted(cellStatus?: string): boolean {
+  return Boolean(cellStatus && cellStatus !== 'missing' && cellStatus !== 'broken_link');
 }
 
 export default function App() {
-  const [theme, setTheme] = useState<Theme>(initialTheme);
-  const [page, setPage] = useState<PageKey>('skills');
-  const [activeCollection, setActiveCollection] = useState<string | null>(null);
+  const [state, setState] = useState<StateResponse | null>(null);
+  const [matrix, setMatrix] = useState<MatrixResponse | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
-  const [state, setState] = useState<AppState | null>(null);
-  const [matrix, setMatrix] = useState<MatrixData | null>(null);
-  const [history, setHistory] = useState<HistoryTxn[]>([]);
-  const [booting, setBooting] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [loadError, setLoadError] = useState<unknown>(null);
-
-  const [selectedSkill, setSelectedSkill] = useState<string | null>(null);
-  const [inspectorOpen, setInspectorOpen] = useState(true);
-  const [detail, setDetail] = useState<SkillDetail | null>(null);
-  const [detailLoading, setDetailLoading] = useState(false);
-  const [detailError, setDetailError] = useState<string | null>(null);
-  const [detailNonce, setDetailNonce] = useState(0);
-
-  const [filter, setFilter] = useState<MatrixFilter>('all');
-  const [search, setSearch] = useState('');
-  const [showCloud, setShowCloud] = useState(true);
-  const searchInputRef = useRef<HTMLInputElement | null>(null);
-
-  const [linkMode, setLinkMode] = useState<LinkMode>('auto');
-  const [pendingCells, setPendingCells] = useState<Record<string, boolean>>({});
-  const [collectionTargetId, setCollectionTargetId] = useState('');
-
-  const [planOpen, setPlanOpen] = useState(false);
-  const [plan, setPlan] = useState<PlanResult | null>(null);
-  const [planPayload, setPlanPayload] = useState<PlanPayload | null>(null);
-  const [planLoading, setPlanLoading] = useState(false);
-  const [planApplying, setPlanApplying] = useState(false);
-  const [planError, setPlanError] = useState<string | null>(null);
-
-  const [paletteOpen, setPaletteOpen] = useState(false);
-  const [newSkillOpen, setNewSkillOpen] = useState(false);
-  const [newCollectionOpen, setNewCollectionOpen] = useState(false);
-  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
-  const [deleteCollectionName, setDeleteCollectionName] = useState<string | null>(null);
-  const [deleteCollectionBusy, setDeleteCollectionBusy] = useState(false);
-
-  const [exportPrefill, setExportPrefill] = useState<{ skills: string[] | null; nonce: number }>({
-    skills: null,
-    nonce: 0,
+  const [dark, setDark] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(THEME_KEY) === 'dark';
+    } catch {
+      return false;
+    }
   });
+  const [view, setView] = useState<'list' | 'matrix'>(() => {
+    try {
+      return localStorage.getItem(VIEW_KEY) === 'matrix' ? 'matrix' : 'list';
+    } catch {
+      return 'list';
+    }
+  });
+  const [section, setSection] = useState<string>('library');
+  const [tab, setTab] = useState<number>(0);
+  const [targetFilter, setTargetFilter] = useState<string>('-1');
+  const [showCloudCols, setShowCloudCols] = useState<boolean>(false);
+  const [showExtraInstalled, setShowExtraInstalled] = useState<boolean>(false);
+  const [closedDesktop, setClosedDesktop] = useState<boolean>(false);
+  const [mobileOpen, setMobileOpen] = useState<boolean>(false);
+  const [favorites, setFavorites] = useState<Set<string>>(() => {
+    try {
+      const raw = localStorage.getItem(FAV_KEY);
+      return raw ? new Set(JSON.parse(raw) as string[]) : new Set();
+    } catch {
+      return new Set();
+    }
+  });
+  const [pending, setPending] = useState<Record<string, boolean>>({});
+  const [modal, setModal] = useState<ModalState | null>(null);
+  const [toast, setToast] = useState<ToastState | null>(null);
 
-  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [plan, setPlan] = useState<PlanResponse | null>(null);
+  const [planLoading, setPlanLoading] = useState(false);
+  const [applyBusy, setApplyBusy] = useState(false);
+  const [planNotice, setPlanNotice] = useState<string | null>(null);
+  const lastPlanReq = useRef<Record<string, unknown> | null>(null);
 
-  // ---- toasts -------------------------------------------------------------
-  const dismissToast = useCallback((id: string) => {
-    setToasts((prev) => prev.filter((toast) => toast.id !== id));
+  const toastTimer = useRef<number | null>(null);
+  const pushToast = useCallback((text: string, txnId?: string) => {
+    if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
+    setToast({ id: Date.now() + Math.random(), text, txnId });
+    toastTimer.current = window.setTimeout(() => setToast(null), txnId ? 9000 : 6000);
   }, []);
 
-  const pushToast = useCallback((toast: Omit<ToastItem, 'id'>) => {
-    const item: ToastItem = { ...toast, id: nextFrameId() };
-    setToasts((prev) => [...prev, item].slice(-4));
+  const refreshAll = useCallback(async () => {
+    const [s, m] = await Promise.all([
+      apiCall<StateResponse>('GET', '/api/state'),
+      apiCall<MatrixResponse>('GET', '/api/matrix'),
+    ]);
+    setState(s);
+    setMatrix(m);
+    setLoadError(null);
   }, []);
 
-  const handleCopy = useCallback(
-    (text: string, label: string) => {
-      void copyText(text).then((ok) => {
-        if (ok) pushToast({ kind: 'success', title: label });
-        else pushToast({ kind: 'error', title: 'Copy failed', message: 'Clipboard is unavailable in this context.' });
-      });
-    },
-    [pushToast],
-  );
+  const refreshMatrix = useCallback(async () => {
+    const m = await apiCall<MatrixResponse>('GET', '/api/matrix');
+    setMatrix(m);
+  }, []);
 
-  // ---- theme --------------------------------------------------------------
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    try {
-      window.localStorage.setItem('organon_theme', theme);
-    } catch {
-      /* ignore persistence failures */
-    }
-  }, [theme]);
+    refreshAll().catch((e) => setLoadError(errorMessage(e)));
+  }, [refreshAll]);
 
-  // ---- data loading -------------------------------------------------------
-  const fetchHistory = useCallback(async () => {
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', dark);
     try {
-      const res = await apiCall<{ transactions?: HistoryTxn[] }>('GET', '/api/history');
-      setHistory(Array.isArray(res?.transactions) ? res.transactions : []);
+      localStorage.setItem(THEME_KEY, dark ? 'dark' : 'light');
     } catch {
-      setHistory([]);
+      /* ignore storage restrictions */
     }
-  }, []);
+  }, [dark]);
 
-  const loadAll = useCallback(
-    async (mode: 'boot' | 'refresh' | 'silent' = 'boot'): Promise<boolean> => {
-      if (mode === 'boot') setBooting(true);
-      if (mode === 'refresh') setRefreshing(true);
-      try {
-        const [st, mx] = await Promise.all([
-          apiCall<AppState>('GET', '/api/state'),
-          apiCall<MatrixData>('GET', '/api/matrix'),
-        ]);
-        setState(st);
-        setMatrix(mx);
-        setLoadError(null);
-        setSelectedSkill((prev) => {
-          const exists =
-            prev &&
-            ((mx.matrix_rows ?? []).some((row) => row.name === prev) ||
-              (mx.library ?? []).some((skill) => skill.name === prev));
-          if (exists) return prev;
-          return mx.library?.[0]?.name ?? mx.matrix_rows?.[0]?.name ?? null;
-        });
-        setCollectionTargetId((prev) => {
-          const targets = st.targets ?? [];
-          if (prev && targets.some((t) => t.id === prev)) return prev;
-          return targets.find((t) => !t.cloud)?.id ?? targets[0]?.id ?? '';
-        });
-        void fetchHistory();
-        return true;
-      } catch (err) {
-        setLoadError(err);
-        return false;
-      } finally {
-        setBooting(false);
-        setRefreshing(false);
+  useEffect(() => {
+    try {
+      localStorage.setItem(VIEW_KEY, view);
+    } catch {
+      /* ignore */
+    }
+  }, [view]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(FAV_KEY, JSON.stringify(Array.from(favorites)));
+    } catch {
+      /* ignore */
+    }
+  }, [favorites]);
+
+  useEffect(() => {
+    document.body.classList.toggle('closed', closedDesktop);
+    document.body.classList.toggle('mobile', mobileOpen);
+  }, [closedDesktop, mobileOpen]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setMobileOpen(false);
+        setModal({ type: 'search' });
+      } else if (e.key === 'Escape') {
+        setMobileOpen(false);
       }
-    },
-    [fetchHistory],
-  );
-
-  useEffect(() => {
-    void loadAll('boot');
-  }, [loadAll]);
-
-  const fetchStateOnly = useCallback(async () => {
-    try {
-      const st = await apiCall<AppState>('GET', '/api/state');
-      setState(st);
-    } catch {
-      /* non-fatal background refresh */
-    }
-  }, []);
-
-  const reloadMatrixOnly = useCallback(async () => {
-    try {
-      const mx = await apiCall<MatrixData>('GET', '/api/matrix');
-      setMatrix(mx);
-    } catch (err) {
-      pushToast({ kind: 'error', title: 'Could not reload the matrix', message: errorMessage(err) });
-    }
-  }, [pushToast]);
-
-  // ---- skill detail -------------------------------------------------------
-  useEffect(() => {
-    if (!selectedSkill) {
-      setDetail(null);
-      setDetailError(null);
-      setDetailLoading(false);
-      return;
-    }
-    let cancelled = false;
-    setDetail((prev) => (prev && prev.name === selectedSkill ? prev : null));
-    setDetailLoading(true);
-    setDetailError(null);
-    apiCall<SkillDetail>('POST', '/api/skill-detail', { name: selectedSkill })
-      .then((res) => {
-        if (!cancelled) setDetail(res);
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setDetail(null);
-          setDetailError(errorMessage(err));
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setDetailLoading(false);
-      });
-    return () => {
-      cancelled = true;
     };
-  }, [selectedSkill, detailNonce]);
-
-  // ---- derived ------------------------------------------------------------
-  const library = useMemo(() => matrix?.library ?? [], [matrix]);
-  const libraryNames = useMemo(() => library.map((skill) => skill.name), [library]);
-  const targets = useMemo(() => matrix?.targets ?? [], [matrix]);
-  const staged = useMemo(() => summarizeStaged(pendingCells, matrix), [pendingCells, matrix]);
-
-  const stagedOnSkills = useMemo(() => {
-    const names: string[] = [];
-    for (const entry of effectiveOverrides(pendingCells, matrix)) {
-      if (entry.desired && entry.inLibrary && !names.includes(entry.skill)) names.push(entry.skill);
-    }
-    return names;
-  }, [pendingCells, matrix]);
-
-  const targetsById = useMemo(() => {
-    const map: Record<string, { label: string; kind: string; cloud?: boolean }> = {};
-    for (const target of targets) map[target.id] = { label: target.label, kind: target.kind, cloud: target.cloud };
-    return map;
-  }, [targets]);
-
-  // ---- staging ------------------------------------------------------------
-  const toggleCell = useCallback(
-    (targetId: string, skillName: string) => {
-      if (!matrix) return;
-      const row = (matrix.matrix_rows ?? []).find((r) => r.name === skillName);
-      if (!row) return;
-      const base = isMountedCell(row.per_target[targetId]);
-      const key = cellKey(targetId, skillName);
-      setPendingCells((prev) => {
-        const next = { ...prev };
-        const current = key in next ? next[key] : base;
-        const desired = !current;
-        if (desired === base) delete next[key];
-        else next[key] = desired;
-        return next;
-      });
-    },
-    [matrix],
-  );
-
-  const toggleCellInPalette = useCallback(
-    (targetId: string, skillName: string) => {
-      toggleCell(targetId, skillName);
-    },
-    [toggleCell],
-  );
-
-  const applyOverrides = useCallback(
-    (entries: { targetId: string; skill: string; desired: boolean }[]) => {
-      if (!matrix) return;
-      setPendingCells((prev) => {
-        const next = { ...prev };
-        for (const entry of entries) {
-          const row = (matrix.matrix_rows ?? []).find((r) => r.name === entry.skill);
-          if (!row) continue;
-          const base = isMountedCell(row.per_target[entry.targetId]);
-          const key = cellKey(entry.targetId, entry.skill);
-          if (entry.desired === base) delete next[key];
-          else next[key] = entry.desired;
-        }
-        return next;
-      });
-    },
-    [matrix],
-  );
-
-  const handleInstallAllLocal = useCallback(
-    (skillName: string) => {
-      const local = targets.filter((target) => !target.cloud);
-      if (local.length === 0) {
-        pushToast({ kind: 'info', title: 'No local harness targets', message: 'Add or discover a local target first.' });
-        return;
-      }
-      const row = (matrix?.matrix_rows ?? []).find((r) => r.name === skillName);
-      if (!row) return;
-      const entries = local.map((target) => ({ targetId: target.id, skill: skillName, desired: true }));
-      const newlyStaged = local.filter((target) => {
-        const key = cellKey(target.id, skillName);
-        const current = key in pendingCells ? pendingCells[key] : isMountedCell(row.per_target[target.id]);
-        const base = isMountedCell(row.per_target[target.id]);
-        return !(current === true && base === true);
-      }).length;
-      applyOverrides(entries);
-      if (newlyStaged > 0) {
-        pushToast({
-          kind: 'success',
-          title: `Staged on ${newlyStaged} harness${newlyStaged === 1 ? '' : 'es'} — click Preview changes`,
-          message: `${skillName} will be installed on ${local.length} local target${local.length === 1 ? '' : 's'} once applied.`,
-        });
-      } else {
-        pushToast({ kind: 'info', title: `${skillName} is already active on every local harness` });
-      }
-    },
-    [applyOverrides, matrix, pendingCells, pushToast, targets],
-  );
-
-  const handleTurnOffEverywhere = useCallback(
-    (skillName: string) => {
-      const row = (matrix?.matrix_rows ?? []).find((r) => r.name === skillName);
-      if (!row) return;
-      const entries = targets
-        .filter((target) => isMountedCell(row.per_target[target.id]))
-        .map((target) => ({ targetId: target.id, skill: skillName, desired: false }));
-      if (entries.length === 0) {
-        // Remove any staged installs so the skill stays off.
-        setPendingCells((prev) => {
-          const next = { ...prev };
-          for (const target of targets) {
-            const key = cellKey(target.id, skillName);
-            if (key in next) delete next[key];
-          }
-          return next;
-        });
-        pushToast({ kind: 'info', title: `${skillName} is not installed on any target` });
-        return;
-      }
-      applyOverrides(entries);
-      pushToast({
-        kind: 'success',
-        title: `Staged removal on ${entries.length} target${entries.length === 1 ? '' : 's'} — click Preview changes`,
-        message: `${skillName} stays in your library; only the mounted copies are removed.`,
-      });
-    },
-    [applyOverrides, matrix, pushToast, targets],
-  );
-
-  const stageCollection = useCallback(
-    (collection: Collection, targetId?: string) => {
-      if (!matrix) return;
-      const target =
-        matrix.targets.find((t) => t.id === targetId) ??
-        matrix.targets.find((t) => t.id === collectionTargetId) ??
-        matrix.targets.find((t) => !t.cloud) ??
-        matrix.targets[0];
-      if (!target) {
-        pushToast({ kind: 'warning', title: 'No targets configured', message: 'Add a target before loading a collection.' });
-        return;
-      }
-      setCollectionTargetId(target.id);
-      setPendingCells((prev) => {
-        const next = { ...prev };
-        for (const row of matrix.matrix_rows ?? []) {
-          if (!row.in_library) continue;
-          const base = isMountedCell(row.per_target[target.id]);
-          const desired = collection.skills.includes(row.name);
-          const key = cellKey(target.id, row.name);
-          if (desired === base) delete next[key];
-          else next[key] = desired;
-        }
-        return next;
-      });
-      setPage('skills');
-      pushToast({
-        kind: 'success',
-        title: 'Collection loaded into staged changes — Preview to review',
-        message: `${collection.name} → ${target.label}`,
-      });
-    },
-    [collectionTargetId, matrix, pushToast],
-  );
-
-  const clearStaged = useCallback(() => {
-    setPendingCells({});
-    setPlanOpen(false);
-    setPlan(null);
-    setPlanPayload(null);
-    setPlanError(null);
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
   }, []);
 
-  const doDiscardStaged = useCallback(() => {
-    clearStaged();
-    setConfirmDiscardOpen(false);
-    pushToast({ kind: 'info', title: 'Staged changes discarded' });
-  }, [clearStaged, pushToast]);
-
-  const requestDiscardStaged = useCallback(
-    (force = false) => {
-      if (staged.total === 0) return;
-      if (!force && staged.total >= 3) {
-        setConfirmDiscardOpen(true);
-        return;
-      }
-      doDiscardStaged();
+  const baseOn = useCallback(
+    (targetId: string, skillName: string): boolean => {
+      if (!matrix) return false;
+      const row = matrix.matrix_rows.find((r) => r.name === skillName);
+      return cellMounted(row?.per_target[targetId]?.status);
     },
-    [doDiscardStaged, staged.total],
+    [matrix],
   );
 
-  // ---- plan / apply / undo ------------------------------------------------
-  const runPlan = useCallback(
-    async (payloadOverride?: PlanPayload) => {
-      if (!matrix) return;
-      const payload = payloadOverride ?? buildPlanPayload(pendingCells, matrix, linkMode);
-      if (!payload.changes.length) {
-        pushToast({ kind: 'info', title: 'Nothing staged', message: 'Toggle a matrix cell to stage a change first.' });
-        return;
+  const isOn = useCallback(
+    (targetId: string, skillName: string): boolean => {
+      const k = `${targetId}::${skillName}`;
+      return k in pending ? pending[k] : baseOn(targetId, skillName);
+    },
+    [pending, baseOn],
+  );
+
+  const isStaged = useCallback(
+    (targetId: string, skillName: string): boolean => {
+      const k = `${targetId}::${skillName}`;
+      return k in pending && pending[k] !== baseOn(targetId, skillName);
+    },
+    [pending, baseOn],
+  );
+
+  const togglePending = useCallback(
+    (targetId: string, skillName: string) => {
+      const key = `${targetId}::${skillName}`;
+      const cur = key in pending ? pending[key] : baseOn(targetId, skillName);
+      const nextVal = !cur;
+      setPending((prev) => {
+        const next = { ...prev };
+        if (nextVal === baseOn(targetId, skillName)) delete next[key];
+        else next[key] = nextVal;
+        return next;
+      });
+    },
+    [pending, baseOn],
+  );
+
+  const stagedCount = useMemo(
+    () => Object.keys(pending).filter((k) => {
+      const idx = k.indexOf('::');
+      const tid = k.slice(0, idx);
+      const name = k.slice(idx + 2);
+      return pending[k] !== baseOn(tid, name);
+    }).length,
+    [pending, baseOn],
+  );
+
+  const toggleFavorite = useCallback((name: string) => {
+    setFavorites((prev) => {
+      const next = new Set(prev);
+      if (next.has(name)) next.delete(name);
+      else next.add(name);
+      return next;
+    });
+  }, []);
+
+  const buildPlanRequest = useCallback((): Record<string, unknown> => {
+    if (!matrix) return { changes: [], link_mode: 'auto' };
+    const byTarget = new Map<string, Array<[string, boolean]>>();
+    for (const [key, val] of Object.entries(pending)) {
+      const idx = key.indexOf('::');
+      const tid = key.slice(0, idx);
+      const name = key.slice(idx + 2);
+      if (val === baseOn(tid, name)) continue;
+      const arr = byTarget.get(tid) ?? [];
+      arr.push([name, val]);
+      byTarget.set(tid, arr);
+    }
+    const libSet = new Set(matrix.library.map((s) => s.name));
+    const changes = Array.from(byTarget.entries()).map(([tid, items]) => {
+      const desiredLib = new Set(
+        matrix.matrix_rows
+          .filter((r) => r.in_library && baseOn(tid, r.name))
+          .map((r) => r.name),
+      );
+      const removeSkills = new Set<string>();
+      for (const [name, val] of items) {
+        if (libSet.has(name)) {
+          if (val) desiredLib.add(name);
+          else desiredLib.delete(name);
+        } else if (!val) {
+          removeSkills.add(name);
+        }
       }
-      setPlanPayload(payload);
-      setPlanOpen(true);
+      return {
+        target_id: tid,
+        skills: Array.from(desiredLib).sort(),
+        remove_skills: Array.from(removeSkills).sort(),
+        prune_managed: false,
+        link_mode: 'auto',
+      };
+    });
+    return { changes, link_mode: 'auto' };
+  }, [matrix, pending, baseOn]);
+
+  const fetchPlan = useCallback(
+    async (reqPayload: Record<string, unknown>, preserveNotice?: string) => {
+      lastPlanReq.current = reqPayload;
       setPlanLoading(true);
-      setPlanError(null);
+      setPlanNotice(preserveNotice ?? null);
       try {
-        const res = await apiCall<PlanResult>('POST', '/api/plan', payload);
-        setPlan(res);
+        const p = await apiCall<PlanResponse>('POST', '/api/plan', reqPayload);
+        setPlan(p);
       } catch (err) {
-        setPlan(null);
-        setPlanError(errorMessage(err));
+        setPlanNotice(`无法生成预览：${errorMessage(err)}`);
       } finally {
         setPlanLoading(false);
       }
     },
-    [linkMode, matrix, pendingCells, pushToast],
+    [],
   );
 
-  const undoTransaction = useCallback(
+  const openPreview = useCallback(() => {
+    if (stagedCount === 0) return;
+    const reqPayload = buildPlanRequest();
+    setModal({ type: 'preview' });
+    setPlan(null);
+    void fetchPlan(reqPayload);
+  }, [stagedCount, buildPlanRequest, fetchPlan]);
+
+  const applyPlan = useCallback(async () => {
+    if (!plan || !lastPlanReq.current) return;
+    setApplyBusy(true);
+    setPlanNotice(null);
+    try {
+      const body: Record<string, unknown> = {
+        expected_plan_id: plan.plan_id,
+      };
+      if (plan.selection) body.selection = plan.selection;
+      else body.selection = lastPlanReq.current;
+      const res = await apiCall<ApplyResponse>('POST', '/api/apply', body);
+      setPending({});
+      setModal(null);
+      if (res.matrix) setMatrix(res.matrix);
+      else await refreshMatrix();
+      pushToast('更改已应用', res.txn_id);
+    } catch (err) {
+      if (errorStatus(err) === 409 || errorCode(err) === 'stale_plan') {
+        await fetchPlan(
+          lastPlanReq.current,
+          '有应用在预览后发生了变化。已为你刷新最新预览，请确认后再应用。',
+        );
+      } else {
+        setPlanNotice(`应用未完成：${errorMessage(err)}`);
+        await refreshMatrix().catch(() => {});
+      }
+    } finally {
+      setApplyBusy(false);
+    }
+  }, [plan, fetchPlan, pushToast, refreshMatrix]);
+
+  const undoTxn = useCallback(
     async (txnId: string) => {
       try {
-        const res = await apiCall<UndoResult>('POST', '/api/undo', { txn_id: txnId });
+        const res = await apiCall<UndoResponse>('POST', '/api/undo', { txn_id: txnId });
         if (res.matrix) setMatrix(res.matrix);
-        else await reloadMatrixOnly();
-        setPendingCells({});
-        const skipped = res.skipped_external_changes ?? [];
-        if (res.undone === false) {
-          pushToast({
-            kind: res.partial || skipped.length > 0 ? 'warning' : 'info',
-            title: res.partial ? 'Undo finished partially' : 'Undo skipped',
-            message: skipped.length
-              ? `Externally modified files were left untouched: ${skipped.join(', ')}`
-              : 'Nothing could be restored safely.',
-          });
-        } else {
-          pushToast({
-            kind: 'success',
-            title: `Undid transaction — restored ${res.restored ?? 0} item${(res.restored ?? 0) === 1 ? '' : 's'}`,
-            message: skipped.length ? `Externally modified, skipped: ${skipped.join(', ')}` : undefined,
-          });
+        else await refreshMatrix();
+        if (res.undone) pushToast('已撤销上一次更改');
+        else {
+          const n = res.skipped_external_changes?.length ?? 0;
+          pushToast(`已恢复大部分更改（${n} 项因外部修改保留原状）`);
         }
-        setDetailNonce((n) => n + 1);
-        void fetchHistory();
-        void fetchStateOnly();
       } catch (err) {
-        pushToast({ kind: 'error', title: 'Undo failed', message: errorMessage(err) });
+        pushToast(`撤销未完成：${errorMessage(err)}`);
       }
     },
-    [fetchHistory, fetchStateOnly, pushToast, reloadMatrixOnly],
+    [pushToast, refreshMatrix],
   );
 
-  const applyChanges = useCallback(async () => {
-    if (!plan || !planPayload) return;
-    setPlanApplying(true);
-    setPlanError(null);
-    try {
-      const selection = plan.selection ?? planPayload;
-      const res = await apiCall<ApplyResult>('POST', '/api/apply', {
-        selection,
-        expected_plan_id: plan.plan_id,
-      });
-      if (res.matrix) setMatrix(res.matrix);
-      else await reloadMatrixOnly();
-      setPendingCells({});
-      setPlanOpen(false);
-      setPlan(null);
-      setPlanPayload(null);
-      const add = Number(res.applied?.add ?? 0);
-      const update = Number(res.applied?.update ?? 0);
-      const remove = Number(res.applied?.remove ?? 0);
-      const total = add + update + remove;
-      const summary = `+${add} add · ~${update} update · −${remove} remove`;
-      const txnId = String(res.txn_id ?? '');
-      pushToast({
-        kind: 'success',
-        title: `Applied ${total} change${total === 1 ? '' : 's'}`,
-        message: res.receipt_sha256
-          ? `${summary} · receipt sha ${String(res.receipt_sha256).slice(0, 16)}`
-          : summary,
-        action: txnId ? { label: 'Undo', onClick: () => void undoTransaction(txnId) } : undefined,
-      });
-      setDetailNonce((n) => n + 1);
-      void fetchHistory();
-      void fetchStateOnly();
-    } catch (err) {
-      const stale = isApiError(err) && (errorStatus(err) === 409 || errorCode(err) === 'stale_plan');
-      if (stale) {
-        pushToast({
-          kind: 'warning',
-          title: 'A target changed since preview — refreshing plan…',
-          message: 'Nothing was applied. Review the refreshed plan before applying again.',
-        });
-        await runPlan();
-      } else {
-        pushToast({ kind: 'error', title: 'Apply failed', message: errorMessage(err) });
-      }
-    } finally {
-      setPlanApplying(false);
-    }
-  }, [fetchHistory, fetchStateOnly, plan, planPayload, pushToast, reloadMatrixOnly, runPlan, undoTransaction]);
-
-  // ---- navigation & misc handlers ----------------------------------------
-  const navigate = useCallback((next: PageKey) => {
-    setPage(next);
-    if (next !== 'skills') setActiveCollection(null);
-  }, []);
-
-  const openCollection = useCallback((name: string) => {
-    setPage('skills');
-    setActiveCollection(name);
-    setFilter('all');
-    setSearch('');
-  }, []);
-
-  const openExportWith = useCallback((skills: string[] | null) => {
-    setExportPrefill((prev) => ({ skills, nonce: prev.nonce + 1 }));
-    setPage('export');
-    setActiveCollection(null);
-  }, []);
-
-  const handleSelectSkill = useCallback((skill: string) => {
-    setSelectedSkill(skill);
-    setInspectorOpen(true);
-  }, []);
-
-  const handleRescan = useCallback(async () => {
-    const ok = await loadAll('refresh');
-    if (ok) {
-      pushToast({ kind: 'success', title: 'Rescanned', message: 'State and matrix reloaded from disk.' });
-      setDetailNonce((n) => n + 1);
-      void fetchHistory();
-    } else {
-      pushToast({ kind: 'error', title: 'Rescan failed', message: 'Could not reload state from the core — see the banner for details.' });
-    }
-  }, [fetchHistory, loadAll, pushToast]);
-
-  const handleSkillCreated = useCallback(
-    async (name: string) => {
-      pushToast({ kind: 'success', title: `Skill “${name}” created`, message: 'SKILL.md package written to the library.' });
-      setPage('skills');
-      setActiveCollection(null);
-      setFilter('all');
-      setSearch('');
-      await loadAll('silent');
-      setSelectedSkill(name);
-      setInspectorOpen(true);
-      setDetailNonce((n) => n + 1);
-    },
-    [loadAll, pushToast],
+  const libraryNames = useMemo(
+    () => (matrix ? matrix.library.map((s) => s.name) : []),
+    [matrix],
   );
+  const libMap = useMemo(() => {
+    const m = new Map<string, MatrixResponse['library'][number]>();
+    if (matrix) for (const s of matrix.library) m.set(s.name, s);
+    return m;
+  }, [matrix]);
 
-  const handleCollectionSaved = useCallback(
-    (collections: Collection[], name: string) => {
-      setState((prev) => (prev ? { ...prev, collections } : prev));
-      pushToast({
-        kind: 'success',
-        title: `Collection “${name}” saved`,
-        message: `${collections.length} collection${collections.length === 1 ? '' : 's'} available in the sidebar.`,
-      });
-    },
-    [pushToast],
-  );
+  const localTargets = useMemo(() => (matrix ? matrix.targets.filter((t) => !t.cloud) : []), [matrix]);
 
-  const confirmDeleteCollection = useCallback(async () => {
-    if (!deleteCollectionName) return;
-    setDeleteCollectionBusy(true);
-    try {
-      const res = await apiCall<{ collections?: Collection[] }>('POST', '/api/collections/delete', {
-        name: deleteCollectionName,
-      });
-      const collections = Array.isArray(res?.collections) ? res.collections : [];
-      setState((prev) => (prev ? { ...prev, collections } : prev));
-      if (activeCollection === deleteCollectionName) setActiveCollection(null);
-      pushToast({
-        kind: 'success',
-        title: `Collection “${deleteCollectionName}” deleted`,
-        message: 'Library skills were not touched.',
-      });
-      setDeleteCollectionName(null);
-    } catch (err) {
-      pushToast({ kind: 'error', title: 'Could not delete collection', message: errorMessage(err) });
-    } finally {
-      setDeleteCollectionBusy(false);
-    }
-  }, [activeCollection, deleteCollectionName, pushToast]);
-
-  // ---- global shortcuts ---------------------------------------------------
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'k') {
-        event.preventDefault();
-        setPaletteOpen((open) => !open);
-        return;
-      }
-      if (event.key === '/' && !event.metaKey && !event.ctrlKey && !event.altKey) {
-        const target = event.target as HTMLElement | null;
-        const tag = target?.tagName?.toLowerCase();
-        if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) return;
-        if (page !== 'skills') return;
-        if (paletteOpen || planOpen || newSkillOpen || newCollectionOpen) return;
-        event.preventDefault();
-        searchInputRef.current?.focus();
-        searchInputRef.current?.select();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [newCollectionOpen, newSkillOpen, page, paletteOpen, planOpen]);
-
-  // Escape on a palette-less state: close the inspector sheet if nothing else is open is
-  // handled per-overlay via useEscape; nothing global needed here.
-
-  // ---- palette items ------------------------------------------------------
-  const paletteItems: PaletteItem[] = [];
-  if (state && matrix) {
-    const undoable = history.find((txn) => txn.can_undo);
-    paletteItems.push(
-      {
-        id: 'go-skills',
-        group: 'Actions',
-        title: 'Go to Skills matrix',
-        subtitle: 'One library across every harness',
-        keywords: 'skills matrix library home',
-        icon: <LayersIcon size={15} />,
-        run: () => {
-          setActiveCollection(null);
-          setPage('skills');
-        },
-      },
-      {
-        id: 'go-export',
-        group: 'Actions',
-        title: 'Go to Export & Cloud',
-        subtitle: 'ZIP packages, plugins, marketplaces, markdown',
-        keywords: 'export cloud zip plugin marketplace markdown git publish',
-        icon: <ExportIcon size={15} />,
-        run: () => setPage('export'),
-      },
-      {
-        id: 'go-targets',
-        group: 'Actions',
-        title: 'Go to Targets',
-        subtitle: 'Harness targets, discovery, shared directories',
-        keywords: 'targets harness discover shared topology',
-        icon: <GridIcon size={15} />,
-        run: () => setPage('targets'),
-      },
+  if (!matrix || !state) {
+    return (
+      <div className="center-state">
+        <BrandMark />
+        {loadError ? (
+          <>
+            <p>无法连接到本地核心：{loadError}</p>
+            <button
+              type="button"
+              className="primary"
+              onClick={() => {
+                setLoadError(null);
+                refreshAll().catch((e) => setLoadError(errorMessage(e)));
+              }}
+            >
+              重试
+            </button>
+          </>
+        ) : (
+          <p>正在读取本地技能库…</p>
+        )}
+      </div>
     );
-    if (staged.total > 0) {
-      paletteItems.push(
-        {
-          id: 'staged-preview',
-          group: 'Actions',
-          title: 'Preview staged changes',
-          subtitle: `${staged.total} staged across ${staged.targetIds.length} target${staged.targetIds.length === 1 ? '' : 's'}`,
-          keywords: 'plan review preview apply staged',
-          icon: <FileTextIcon size={15} />,
-          run: () => {
-            setPage('skills');
-            void runPlan();
-          },
-        },
-        {
-          id: 'staged-discard',
-          group: 'Actions',
-          title: 'Discard staged changes',
-          subtitle: 'Clear every staged cell toggle',
-          keywords: 'discard clear reset staged',
-          icon: <UndoIcon size={15} />,
-          run: () => {
-            clearStaged();
-            pushToast({ kind: 'info', title: 'Staged changes discarded' });
-          },
-        },
-      );
-    }
-    if (undoable) {
-      paletteItems.push({
-        id: 'undo-last',
-        group: 'Actions',
-        title: 'Undo last transaction',
-        subtitle: `${undoable.txn_id.slice(0, 12)}${undoable.target_id ? ` on ${targetsById[undoable.target_id]?.label ?? undoable.target_id}` : ''}`,
-        keywords: 'undo rollback revert transaction history',
-        icon: <UndoIcon size={15} />,
-        run: () => void undoTransaction(undoable.txn_id),
-      });
-    }
-    paletteItems.push(
-      {
-        id: 'toggle-theme',
-        group: 'Actions',
-        title: `Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`,
-        subtitle: 'Toggle appearance',
-        keywords: 'theme dark light appearance toggle mode',
-        icon: theme === 'dark' ? <SunIcon size={15} /> : <MoonIcon size={15} />,
-        run: () => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark')),
-      },
-      {
-        id: 'export-selected-zips',
-        group: 'Actions',
-        title: 'Export selected to Skill ZIPs',
-        subtitle: 'Open Export & Cloud with library skills selected',
-        keywords: 'export zip skill selected download package',
-        icon: <ExportIcon size={15} />,
-        run: () => openExportWith(libraryNames),
-      },
+  }
+
+  const activeCollection = section.startsWith('col:')
+    ? state.collections.find((c) => `col:${c.name}` === section)
+    : undefined;
+
+  let sectionNames: string[] = [];
+  if (section === 'library') {
+    sectionNames = libraryNames;
+  } else if (section === 'favorites') {
+    sectionNames = libraryNames.filter((n) => favorites.has(n));
+  } else if (activeCollection) {
+    sectionNames = activeCollection.skills.filter((n) => libMap.has(n));
+  }
+
+  const filterTargetId = targetFilter === '-1' || targetFilter === '__manage' ? null : targetFilter;
+
+  const pageTitle =
+    section === 'library' ? '技能库' : section === 'favorites' ? '我的收藏' : activeCollection?.name || '技能库';
+
+  const enabledCountOn = (name: string): number =>
+    localTargets.filter((t) => baseOn(t.id, name)).length;
+
+  const enabledNamesOn = (name: string): string[] =>
+    localTargets.filter((t) => baseOn(t.id, name)).map((t) => t.label);
+
+  const listFilteredNames = sectionNames.filter((name) => {
+    if (tab === 0) return true;
+    const on = filterTargetId
+      ? isOn(filterTargetId, name)
+      : localTargets.some((t) => isOn(t.id, name));
+    return tab === 1 ? on : !on;
+  });
+
+  const matrixTargetCols = (() => {
+    if (filterTargetId) return matrix.targets.filter((t) => t.id === filterTargetId);
+    const base = showCloudCols ? matrix.targets : localTargets;
+    return base;
+  })();
+
+  const extraInstalledCount = matrix.matrix_rows.filter((r) => !r.in_library).length;
+  const matrixRows = listFilteredNames
+    .map((n) => ({ name: n, inLibrary: libMap.has(n) }))
+    .concat(
+      view === 'matrix' && tab === 0 && showExtraInstalled
+        ? matrix.matrix_rows
+            .filter((r) => !r.in_library)
+            .map((r) => ({ name: r.name, inLibrary: false }))
+        : [],
     );
 
-    for (const skill of library) {
-      paletteItems.push({
-        id: `skill-${skill.name}`,
-        group: 'Skills',
-        title: `Select skill ${skill.name}`,
-        subtitle: `~${formatTokens(skill.est_tokens)} tok · open in inspector`,
-        keywords: `${skill.name} ${skill.description ?? ''}`,
-        icon: <FileTextIcon size={15} />,
-        run: () => {
-          setPage('skills');
-          setActiveCollection(null);
-          setSelectedSkill(skill.name);
-          setInspectorOpen(true);
-        },
-      });
-    }
+  function jump(nextSection: string) {
+    setSection(nextSection);
+    setTab(0);
+    setTargetFilter('-1');
+    setMobileOpen(false);
+  }
 
-    for (const collection of state.collections ?? []) {
-      paletteItems.push({
-        id: `collection-${collection.name}`,
-        group: 'Collections',
-        title: `Load collection ${collection.name}`,
-        subtitle: `Stage ${collection.skills.length} skill${collection.skills.length === 1 ? '' : 's'} on ${
-          targetsById[collectionTargetId]?.label ?? targets.find((t) => !t.cloud)?.label ?? 'first target'
-        }`,
-        keywords: `${collection.name} ${collection.description ?? ''} collection profile`,
-        icon: <LayersIcon size={15} />,
-        run: () => stageCollection(collection, collectionTargetId || undefined),
-      });
-    }
+  const gridCols = `minmax(190px, 1fr) repeat(${Math.max(1, matrixTargetCols.length)}, 110px)`;
+  const gridMinWidth = `${210 + Math.max(1, matrixTargetCols.length) * 110}px`;
 
-    for (const skill of library) {
-      const row = (matrix.matrix_rows ?? []).find((r) => r.name === skill.name);
-      if (!row) continue;
-      for (const target of targets) {
-        const key = cellKey(target.id, skill.name);
-        const base = isMountedCell(row.per_target[target.id]);
-        const desired = key in pendingCells ? pendingCells[key] : base;
-        if (desired === base) {
-          paletteItems.push({
-            id: `toggle-${target.id}-${skill.name}`,
-            group: 'Stage cell toggle',
-            title: `Toggle ${skill.name} on ${target.label}`,
-            subtitle: base ? 'Active → stages turn off' : 'Not installed → stages install',
-            keywords: `${skill.name} ${target.label} ${target.id} toggle stage install remove ${target.cloud ? 'cloud' : 'local'}`,
-            icon: <LinkIcon size={15} />,
-            run: () => {
-              setPage('skills');
-              toggleCellInPalette(target.id, skill.name);
-            },
-          });
-        }
-      }
+  const sharedLabels = new Map<string, string[]>();
+  for (const g of matrix.shared_directories || []) {
+    for (const id of g.targets) {
+      const others = g.targets
+        .filter((x) => x !== id)
+        .map((x) => matrix.targets.find((t) => t.id === x)?.label || x);
+      sharedLabels.set(id, others);
     }
   }
 
-  // ---- render -------------------------------------------------------------
-  const meta = PAGE_META[page];
-  const libraryLabel = state?.library_label ?? 'library';
-
   return (
-    <div className="app">
-      <Sidebar
-        page={page}
-        state={state}
-        matrix={matrix}
-        activeCollection={activeCollection}
-        onNavigate={(next) => {
-          navigate(next);
-        }}
-        onOpenCollection={openCollection}
-        onNewCollection={() => setNewCollectionOpen(true)}
-        onOpenPalette={() => setPaletteOpen(true)}
-      />
-
-      <div className="main">
-        <TopBar
-          title={meta.title}
-          subtitle={meta.subtitle}
-          theme={theme}
-          onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
-          refreshing={refreshing}
-          onRescan={() => void handleRescan()}
-          state={state}
-        />
-
-        {loadError && state && matrix ? (
-          <div className="global-banner" role="alert">
-            <WarningIcon size={14} />
-            <span>
-              Refresh failed: {errorMessage(loadError)}. Showing the last loaded workspace.
-            </span>
-            <button type="button" className="link-btn" onClick={() => void loadAll('refresh')}>
-              Retry
-            </button>
+    <>
+      <div className="mobile-shade" onClick={() => setMobileOpen(false)} />
+      <aside>
+        <div className="between">
+          <div className="brand">
+            <BrandMark />
+            Organon
           </div>
-        ) : null}
-
-        {booting && !matrix && !state ? <LoadingView /> : null}
-
-        {!booting && loadError && !state && !matrix ? (
-          <ErrorView error={loadError} onRetry={() => void loadAll('boot')} />
-        ) : null}
-
-        {state && matrix && page === 'skills' ? (
-          <SkillsPage
-            state={state}
-            matrix={matrix}
-            filter={filter}
-            onFilterChange={setFilter}
-            search={search}
-            onSearchChange={setSearch}
-            searchInputRef={searchInputRef}
-            showCloud={showCloud}
-            onToggleShowCloud={() => setShowCloud((v) => !v)}
-            activeCollection={activeCollection}
-            onClearCollection={() => setActiveCollection(null)}
-            onDeleteCollection={(name) => setDeleteCollectionName(name)}
-            selectedSkill={selectedSkill}
-            onSelectSkill={handleSelectSkill}
-            onCloseInspector={() => setInspectorOpen(false)}
-            inspectorOpen={inspectorOpen}
-            onToggleInspector={() => setInspectorOpen(true)}
-            detail={detail}
-            detailLoading={detailLoading}
-            detailError={detailError}
-            onRetryDetail={() => setDetailNonce((n) => n + 1)}
-            pendingCells={pendingCells}
-            onToggleCell={toggleCell}
-            linkMode={linkMode}
-            onChangeLinkMode={setLinkMode}
-            staged={staged}
-            onDiscardStaged={() => requestDiscardStaged(false)}
-            onPreview={() => void runPlan()}
-            previewBusy={planLoading && planOpen}
-            onNewSkill={() => setNewSkillOpen(true)}
-            collectionTargetId={collectionTargetId}
-            onCollectionTargetChange={setCollectionTargetId}
-            onStageCollection={stageCollection}
-            onInstallAllLocal={handleInstallAllLocal}
-            onTurnOffEverywhere={handleTurnOffEverywhere}
-            onExportZip={(skill) => openExportWith([skill])}
-            onCopy={handleCopy}
-          />
-        ) : null}
-
-        {state && matrix && page === 'export' ? (
-          <ExportPage
-            state={state}
-            library={library}
-            prefillSkills={exportPrefill.skills}
-            prefillNonce={exportPrefill.nonce}
-            onCopy={handleCopy}
-            pushToast={pushToast}
-          />
-        ) : null}
-
-        {state && matrix && page === 'targets' ? (
-          <TargetsPage
-            state={state}
-            matrix={matrix}
-            pushToast={pushToast}
-            onRefresh={async () => {
-              await loadAll('silent');
-              setDetailNonce((n) => n + 1);
+          <button
+            type="button"
+            className="icon"
+            aria-label="收起侧栏"
+            onClick={() => {
+              if (window.matchMedia('(max-width: 760px)').matches) setMobileOpen(false);
+              else setClosedDesktop(true);
             }}
-            onCopy={handleCopy}
-          />
-        ) : null}
-      </div>
-
-      <PlanDrawer
-        open={planOpen}
-        plan={plan}
-        loading={planLoading}
-        applying={planApplying}
-        error={planError}
-        targetsById={targetsById}
-        onRecheck={() => void runPlan()}
-        onDiscard={doDiscardStaged}
-        onApply={() => void applyChanges()}
-        onClose={() => {
-          if (!planApplying) setPlanOpen(false);
-        }}
-      />
-
-      <CommandPalette open={paletteOpen} items={paletteItems} onClose={() => setPaletteOpen(false)} />
-
-      <NewSkillModal
-        open={newSkillOpen}
-        libraryLabel={libraryLabel}
-        onClose={() => setNewSkillOpen(false)}
-        onCreated={(name) => void handleSkillCreated(name)}
-      />
-
-      <NewCollectionModal
-        open={newCollectionOpen}
-        librarySkills={libraryNames}
-        defaultSkills={stagedOnSkills.length > 0 ? stagedOnSkills : libraryNames}
-        onClose={() => setNewCollectionOpen(false)}
-        onSaved={handleCollectionSaved}
-      />
-
-      <ConfirmModal
-        open={confirmDiscardOpen}
-        title="Discard staged changes?"
-        danger
-        confirmLabel="Discard changes"
-        onClose={() => setConfirmDiscardOpen(false)}
-        onConfirm={doDiscardStaged}
-        body={
-          <div className="confirm-text">
-            <p>
-              <strong>
-                {staged.total} staged change{staged.total === 1 ? '' : 's'}
-              </strong>{' '}
-              across {staged.targetIds.length} target{staged.targetIds.length === 1 ? '' : 's'} will be cleared.
-            </p>
-            <p className="confirm-emphasis">Nothing has been written to disk yet — discarding only resets the preview.</p>
+          >
+            <Icon name="side" />
+          </button>
+        </div>
+        <nav aria-label="主导航">
+          <button type="button" onClick={() => setModal({ type: 'search' })}>
+            <Icon name="search" />
+            <span className="nav-label">搜索技能</span>
+            <small>Ctrl K</small>
+          </button>
+          <button
+            type="button"
+            className={section === 'library' ? 'sel' : ''}
+            onClick={() => jump('library')}
+          >
+            <Icon name="lib" />
+            <span className="nav-label">技能库</span>
+          </button>
+          <button
+            type="button"
+            className={section === 'favorites' ? 'sel' : ''}
+            onClick={() => jump('favorites')}
+          >
+            <Icon name="star" />
+            <span className="nav-label">我的收藏</span>
+          </button>
+          <h3>
+            <span>分组</span>
+            <button
+              type="button"
+              className="icon"
+              aria-label="新建分组"
+              title="新建分组"
+              onClick={() => setModal({ type: 'collection' })}
+            >
+              <Icon name="plus" />
+            </button>
+          </h3>
+          {state.collections.map((c) => {
+            const key = `col:${c.name}`;
+            return (
+              <button
+                type="button"
+                key={c.name}
+                className={section === key ? 'sel' : ''}
+                onClick={() => jump(key)}
+                title={c.description || c.name}
+              >
+                <Icon name="folder" />
+                <span className="nav-label">{c.name}</span>
+              </button>
+            );
+          })}
+        </nav>
+        <footer>
+          <button type="button" className="nav-row" onClick={() => setDark((d) => !d)}>
+            <Icon name={dark ? 'sun' : 'moon'} />
+            {dark ? '浅色模式' : '深色模式'}
+          </button>
+          <div className="line account">
+            <span className="avatar">O</span>
+            <div>
+              <b>{state.library_label}</b>
+              <small>本地技能库 · 离线核心</small>
+            </div>
           </div>
-        }
-      />
+        </footer>
+      </aside>
 
-      <ConfirmModal
-        open={deleteCollectionName !== null}
-        title="Delete collection?"
-        danger
-        busy={deleteCollectionBusy}
-        confirmLabel="Delete collection"
-        onClose={() => {
-          if (!deleteCollectionBusy) setDeleteCollectionName(null);
+      <button
+        type="button"
+        className="icon floating-open"
+        aria-label="展开侧栏"
+        onClick={() => {
+          if (window.matchMedia('(max-width: 760px)').matches) setMobileOpen(true);
+          else setClosedDesktop(false);
         }}
-        onConfirm={() => void confirmDeleteCollection()}
-        body={
-          <div className="confirm-text">
-            <p>
-              <strong>{deleteCollectionName}</strong> will be removed from your workspace collections.
-            </p>
-            <p className="confirm-emphasis">Library skills are never deleted — only the saved grouping is removed.</p>
-          </div>
-        }
-      />
+      >
+        <Icon name="side" />
+      </button>
 
-      <ToastHost toasts={toasts} onDismiss={dismissToast} lifted={staged.total > 0 && page === 'skills'} />
-    </div>
+      <main>
+        <div className="wrap">
+          <header className="topbar">
+            <h1>
+              {pageTitle}
+              <small>{view === 'matrix' ? matrixRows.length : listFilteredNames.length}</small>
+            </h1>
+            <div className="group" style={{ gap: 8 }}>
+              <button type="button" className="secondary-btn" onClick={() => setModal({ type: 'export' })}>
+                导出
+              </button>
+              <button type="button" className="primary" onClick={() => setModal({ type: 'new-skill' })}>
+                <Icon name="plus" />
+                添加技能
+              </button>
+            </div>
+          </header>
+
+          <div className="tools">
+            <div className="group">
+              {['全部', '已启用', '未启用'].map((label, i) => (
+                <button
+                  type="button"
+                  key={label}
+                  className={`tab${tab === i ? ' sel' : ''}`}
+                  onClick={() => setTab(i)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <div className="group">
+              <label className="filter">
+                <select
+                  aria-label="筛选应用"
+                  value={targetFilter}
+                  onChange={(e) => {
+                    if (e.target.value === '__manage') {
+                      setModal({ type: 'targets' });
+                    } else {
+                      setTargetFilter(e.target.value);
+                    }
+                  }}
+                >
+                  <option value="-1">全部应用</option>
+                  {matrix.targets.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.cloud ? `${t.label}（云端）` : t.label}
+                    </option>
+                  ))}
+                  <option value="__manage">管理应用与目录…</option>
+                </select>
+                <Icon name="down" />
+              </label>
+              <span className="sep" />
+              <button
+                type="button"
+                className={`icon${view === 'list' ? ' sel' : ''}`}
+                title="列表视图"
+                aria-label="列表视图"
+                onClick={() => setView('list')}
+              >
+                <Icon name="list" />
+              </button>
+              <button
+                type="button"
+                className={`icon${view === 'matrix' ? ' sel' : ''}`}
+                title="矩阵视图"
+                aria-label="矩阵视图"
+                onClick={() => setView('matrix')}
+              >
+                <Icon name="grid" />
+              </button>
+            </div>
+          </div>
+
+          {stagedCount > 0 ? (
+            <div className="notice" role="status">
+              <span>{stagedCount} 项更改待应用</span>
+              <div className="group">
+                <button type="button" onClick={() => setPending({})}>
+                  放弃
+                </button>
+                <button type="button" onClick={openPreview}>
+                  预览变更
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          {view === 'list' ? (
+            <section aria-label="技能列表">
+              {listFilteredNames.length > 0 ? (
+                listFilteredNames.map((name) => {
+                  const lib = libMap.get(name);
+                  const desc = lib?.description || '这个技能尚未添加说明。';
+                  const fav = favorites.has(name);
+                  const countLabel = filterTargetId
+                    ? isOn(filterTargetId, name)
+                      ? '已启用'
+                      : '未启用'
+                    : enabledCountOn(name)
+                      ? `${enabledCountOn(name)} 个应用`
+                      : '未启用';
+                  const infoTargets = filterTargetId
+                    ? (matrix.targets.find((t) => t.id === filterTargetId)?.label ?? '')
+                    : enabledNamesOn(name).join('、');
+                  return (
+                    <div
+                      className="row"
+                      key={name}
+                      data-skill={name}
+                      onClick={() => setModal({ type: 'detail', name })}
+                    >
+                      <Icon name={skillIcon(name)} className="sk" />
+                      <button
+                        type="button"
+                        className="desc"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setModal({ type: 'detail', name });
+                        }}
+                      >
+                        <b>{name}</b>
+                        <small>{desc}</small>
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`收藏 ${name}`}
+                        aria-pressed={fav}
+                        className={`icon fav${fav ? ' on' : ''}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleFavorite(name);
+                        }}
+                      >
+                        <Icon name="star" />
+                      </button>
+                      <span className="count" title={infoTargets}>
+                        {countLabel}
+                        <Icon name="next" />
+                      </span>
+                    </div>
+                  );
+                })
+              ) : (
+                <div className="empty">
+                  {section === 'favorites'
+                    ? '还没有收藏技能。把鼠标移到技能行上点击星标即可收藏。'
+                    : '这里暂时没有符合条件的技能。'}
+                </div>
+              )}
+            </section>
+          ) : (
+            <section className="grid" aria-label="技能矩阵">
+              <div className="matrix-head" style={{ gridTemplateColumns: gridCols, minWidth: gridMinWidth }}>
+                <span>技能</span>
+                {matrixTargetCols.map((t) => (
+                  <span key={t.id}>{t.label}</span>
+                ))}
+              </div>
+              {matrixRows.length > 0 ? (
+                matrixRows.map(({ name, inLibrary }) => {
+                  const lib = libMap.get(name);
+                  return (
+                    <div
+                      className="matrix-row"
+                      data-skill={name}
+                      key={name}
+                      style={{ gridTemplateColumns: gridCols, minWidth: gridMinWidth }}
+                    >
+                      <button
+                        type="button"
+                        className="matrix-skill"
+                        onClick={() => setModal({ type: 'detail', name })}
+                        title={lib?.description || name}
+                      >
+                        <b style={{ fontWeight: 600 }}>{name}</b>
+                        {!inLibrary ? <small>仅本机安装，未加入技能库</small> : null}
+                      </button>
+                      {matrixTargetCols.map((t) => {
+                        const on = isOn(t.id, name);
+                        const staged = isStaged(t.id, name);
+                        return (
+                          <button
+                            type="button"
+                            key={t.id}
+                            className={`cell${on ? ' active' : ''}${staged ? ' staged' : ''}`}
+                            aria-label={`${name} 在 ${t.label}`}
+                            aria-pressed={on}
+                            title={`${name} · ${t.label}（点击切换，预览后生效）`}
+                            onClick={() => togglePending(t.id, name)}
+                          >
+                            <Icon name={on ? 'yes' : 'no'} />
+                          </button>
+                        );
+                      })}
+                    </div>
+                  );
+                })
+              ) : (
+                <div className="empty">这里暂时没有符合条件的技能</div>
+              )}
+              <p className="matrix-foot">
+                勾选表示已启用。点击方格只加入待变更，预览确认后才会写入磁盘。
+                {matrix.summary.updates_pending > 0
+                  ? ` 有 ${matrix.summary.updates_pending} 个技能在某些应用中的版本与技能库不同。`
+                  : ''}
+              </p>
+              <div className="group" style={{ gap: 18, flexWrap: 'wrap' }}>
+                <button type="button" className="link-btn" onClick={() => setShowCloudCols((s) => !s)}>
+                  {showCloudCols ? '隐藏云端导出列' : '显示云端导出列'}
+                </button>
+                {extraInstalledCount > 0 ? (
+                  <button
+                    type="button"
+                    className="link-btn"
+                    onClick={() => setShowExtraInstalled((s) => !s)}
+                  >
+                    {showExtraInstalled
+                      ? '隐藏未加入技能库的本机项'
+                      : `查看本机未入库的 ${extraInstalledCount} 项`}
+                  </button>
+                ) : null}
+                <button type="button" className="link-btn" onClick={() => setModal({ type: 'targets' })}>
+                  管理应用与目录
+                </button>
+              </div>
+            </section>
+          )}
+
+          {view === 'list' && activeCollection ? (
+            <div className="group" style={{ marginTop: 20, justifyContent: 'space-between', display: 'flex' }}>
+              <span className="hint" style={{ marginTop: 0 }}>
+                {activeCollection.description || '分组保存在本地配置文件中，不会移动或复制技能目录。'}
+              </span>
+              <button
+                type="button"
+                className="link-btn"
+                onClick={async () => {
+                  try {
+                    await apiCall('POST', '/api/collections/delete', { name: activeCollection.name });
+                    jump('library');
+                    await refreshAll();
+                    pushToast('已删除分组（技能文件未改动）');
+                  } catch (err) {
+                    pushToast(`删除分组失败：${errorMessage(err)}`);
+                  }
+                }}
+              >
+                删除分组
+              </button>
+            </div>
+          ) : null}
+
+          {view === 'list' && sharedLabels.size > 0 && (matrix.shared_directories?.length ?? 0) > 0 ? (
+            <p className="hint" style={{ fontSize: 13.5, marginTop: 18 }}>
+              提示：部分应用共用同一目录。列表中的“应用数”按本地应用统计；打开技能详情可查看具体启用了哪些应用。
+            </p>
+          ) : null}
+        </div>
+      </main>
+
+      {modal?.type === 'detail' ? (
+        <DetailDialog
+          name={modal.name}
+          matrix={matrix}
+          isOn={isOn}
+          isStaged={isStaged}
+          onToggle={togglePending}
+          isFavorite={favorites.has(modal.name)}
+          onToggleFavorite={() => toggleFavorite(modal.name)}
+          hasStagedForSkill={stagedCount > 0}
+          onPreview={openPreview}
+          onExport={(skillName) => setModal({ type: 'export', initialSkill: skillName })}
+          onClose={() => setModal(null)}
+        />
+      ) : null}
+
+      {modal?.type === 'preview' ? (
+        <PreviewDialog
+          plan={plan}
+          loading={planLoading}
+          busy={applyBusy}
+          notice={planNotice}
+          matrix={matrix}
+          onClose={() => setModal(null)}
+          onApply={applyPlan}
+        />
+      ) : null}
+
+      {modal?.type === 'new-skill' ? (
+        <NewSkillDialog
+          onClose={() => setModal(null)}
+          onCreated={async (created) => {
+            setModal(null);
+            setSection('library');
+            setTab(0);
+            setTargetFilter('-1');
+            await refreshAll();
+            pushToast(`已创建技能 ${created}`);
+          }}
+        />
+      ) : null}
+
+      {modal?.type === 'collection' ? (
+        <NewCollectionDialog
+          defaultSkills={listFilteredNames.length > 0 ? listFilteredNames.filter((n) => libMap.has(n)) : libraryNames}
+          onClose={() => setModal(null)}
+          onSaved={async (name) => {
+            setModal(null);
+            await refreshAll();
+            setSection(`col:${name}`);
+            setTab(0);
+            setTargetFilter('-1');
+            pushToast('已保存分组');
+          }}
+        />
+      ) : null}
+
+      {modal?.type === 'export' ? (
+        <ExportDialog
+          matrix={matrix}
+          initialSkill={modal.initialSkill}
+          onClose={() => setModal(null)}
+        />
+      ) : null}
+
+      {modal?.type === 'targets' ? (
+        <TargetsDialog
+          matrix={matrix}
+          state={state}
+          onClose={() => setModal(null)}
+          onChanged={refreshAll}
+        />
+      ) : null}
+
+      {modal?.type === 'search' ? (
+        <SearchDialog
+          matrix={matrix}
+          dark={dark}
+          view={view}
+          onOpenSkill={(name) => setModal({ type: 'detail', name })}
+          onAction={(action) => {
+            if (action === 'toggle-view') {
+              setView((v) => (v === 'matrix' ? 'list' : 'matrix'));
+              setModal(null);
+            } else if (action === 'toggle-dark') {
+              setDark((d) => !d);
+              setModal(null);
+            } else if (action === 'new-skill') {
+              setModal({ type: 'new-skill' });
+            } else if (action === 'export') {
+              setModal({ type: 'export' });
+            } else {
+              setModal({ type: 'targets' });
+            }
+          }}
+          onClose={() => setModal(null)}
+        />
+      ) : null}
+
+      {toast ? (
+        <div className="toast-wrap" role="status" aria-live="polite">
+          <div className="toast" key={toast.id}>
+            <span>{toast.text}</span>
+            {toast.txnId ? (
+              <button
+                type="button"
+                onClick={() => {
+                  const id = toast.txnId!;
+                  setToast(null);
+                  void undoTxn(id);
+                }}
+              >
+                撤销
+              </button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+    </>
   );
 }
+
